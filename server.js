@@ -123,6 +123,20 @@ function placeMovedPiece(room, piece, targetCell) {
   if(coveredTop)room.effectSeen.delete(coveredTop.uid);
   room.board[targetCell].push(piece);
 }
+function pushFullStack(room, from, to) {
+  const target=room.board[to];if(target.length<4)return false;
+  const fromRow=Math.floor(from/3),fromCol=from%3,toRow=Math.floor(to/3),toCol=to%3;
+  const rowStep=Math.sign(toRow-fromRow),colStep=Math.sign(toCol-fromCol);
+  if((rowStep===0&&colStep===0)||(rowStep!==0&&colStep!==0&&Math.abs(toRow-fromRow)!==Math.abs(toCol-fromCol)))return false;
+  const beyondRow=toRow+rowStep,beyondCol=toCol+colStep;
+  if(beyondRow<0||beyondRow>2||beyondCol<0||beyondCol>2)return false;
+  const beyond=beyondRow*3+beyondCol,pushed=target.pop();
+  placeMovedPiece(room,pushed,beyond);
+  const exposed=target.at(-1);if(exposed)room.effectSeen.delete(exposed.uid);
+  const name=animals.find(animal=>animal.id===pushed.animal)?.name||'動物';
+  note(room,`第${to+1}格堆疊達 4 枚，將最上方的${name}推至第${beyond+1}格。`,'normal',{kind:'effect',cells:[to,beyond],animal:pushed.animal});
+  return true;
+}
 function resolvePendingEffects(room, actor) {
   while(room.effectQueue.length){
     const task=room.effectQueue.shift();
@@ -355,7 +369,7 @@ function handle(room,p,msg){
     if(!pending||pending.type!=='ghost-move'||pending.playerId!==p.id||!p.ghost||!pending.targets.includes(msg.from)||!Number.isInteger(msg.to)||!adjacentCells(msg.from).includes(msg.to))return;
     const source=room.board[msg.from],piece=source.at(-1);
     if(!piece||piece.animal!==pending.animal||!p.ghostSoul)return;
-    source.pop();placeMovedPiece(room,piece,msg.to);
+    pushFullStack(room,msg.from,msg.to);source.pop();placeMovedPiece(room,piece,msg.to);
     room.pendingEffect=null;room.active=null;room.effectQueue=[];room.effectSeen=new Set();room.advanceAfterEffects=p.id;
     note(room,`${p.name}以幽靈身分附身並移動${animals.find(a=>a.id===piece.animal)?.name||'動物'}。`,'normal',{kind:'move',from:msg.from,to:msg.to,animal:piece.animal});
     queueReveal(room,msg.from);
@@ -447,8 +461,9 @@ function handle(room,p,msg){
       if(!eagle||eagle.piece.animal!=='eagle'||!source)return;
       const destination=room.board[msg.to];
       if(!destination?.length||destination.at(-1)?.uid===pending.pieceId)return;
+      const refreshed=findPiece(room,pending.pieceId);
       const previousTop=source.at(-1)?.uid;
-      const refreshed=findPiece(room,pending.pieceId),[bird]=room.board[refreshed.cell].splice(refreshed.index,1);
+      const [bird]=room.board[refreshed.cell].splice(refreshed.index,1);
       destination.push(bird);
       room.pendingEffect=null;
       note(room,`${p.name}觸發老鷹效果，將老鷹放到第${msg.to+1}格動物之上。`,'normal',{kind:'move',from:refreshed.cell,to:msg.to,animal:'eagle',effect:true});
@@ -485,7 +500,7 @@ function handle(room,p,msg){
     if(pending.type==='weasel-target'){
       const source=room.board[pending.from],piece=source.at(-1);
       if(!piece||piece.uid!==pending.pieceId||!pending.targets.includes(msg.to))return;
-      source.pop();placeMovedPiece(room,piece,msg.to);room.pendingEffect=null;
+      pushFullStack(pending.from,msg.to);source.pop();placeMovedPiece(room,piece,msg.to);room.pendingEffect=null;
       note(room,`${p.name}觸發黃鼬效果，移動一隻其他動物。`,'normal',{kind:'move',from:pending.from,to:msg.to,animal:piece.animal,effect:true});
       queueReveal(room,pending.from);
       const species=animals.find(a=>a.id===piece.animal);
@@ -495,7 +510,7 @@ function handle(room,p,msg){
     if(pending.type!=='rabbit-move')return;
     const piece=room.board[pending.from].at(-1);
     if(!piece||piece.uid!==pending.pieceId){room.pendingEffect=null;resolvePendingEffects(room,p);broadcast(room);return;}
-    room.board[pending.from].pop();room.board[msg.to].push(piece);room.pendingEffect=null;
+    pushFullStack(pending.from,msg.to);room.board[pending.from].pop();room.board[msg.to].push(piece);room.pendingEffect=null;
     note(room,`${animals.find(a=>a.id===piece.animal).name}揭露後移動到相鄰格。`,'normal',{kind:'move',from:pending.from,to:msg.to,animal:piece.animal,effect:true});
     queueReveal(room,pending.from,true);
     resolvePendingEffects(room,p);broadcast(room);return;
@@ -547,7 +562,7 @@ function handle(room,p,msg){
     }
   }
   if(msg.type==='move' && !room.active?.moved && Number.isInteger(msg.from) && Number.isInteger(msg.to) && msg.from>=0 && msg.from<9 && msg.to>=0 && msg.to<9 && Math.abs(msg.from%3-msg.to%3)+Math.abs(Math.floor(msg.from/3)-Math.floor(msg.to/3))===1 && room.board[msg.from].length){
-    const piece=room.board[msg.from].pop(); const species=animals.find(a=>a.id===piece.animal);
+    pushFullStack(msg.from,msg.to);const piece=room.board[msg.from].pop(); const species=animals.find(a=>a.id===piece.animal);
     if(species.id==='chameleon'||species.level>0){
       placeMovedPiece(room,piece,msg.to);
       room.active??={created:false,moved:false};room.active.moved=true;
