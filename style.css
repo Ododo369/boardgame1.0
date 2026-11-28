@@ -76,5 +76,11 @@
 /* The preview floats over nearby log entries and never changes the game columns. */
 .log-snapshot-dock{position:fixed;z-index:10000;display:none;width:min(270px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:12px;background:var(--white);box-shadow:0 10px 34px #17231f45;pointer-events:auto}
 .log-snapshot-dock.active{display:flex;visibility:visible}
+.log-snapshot-dock{width:min(294px,calc(100vw - 24px));padding:10px}
+.snapshot-board{width:100%;aspect-ratio:1;grid-template-rows:repeat(3,minmax(0,1fr));gap:4px}
+.snapshot-cell{width:100%;height:100%;min-height:0;aspect-ratio:auto}
+.snapshot-token{width:42px!important;height:42px!important;aspect-ratio:1;flex:0 0 42px;place-self:center}
+.snapshot-token .piece{width:100%;height:100%;aspect-ratio:1;border-radius:50%;padding:0 0 12px!important}
+.snapshot-move-from::after,.snapshot-move-to::after{content:none}
 .log-line.log-turn-start{margin:4px 0;padding:9px 10px;border:1px solid #d9c58d;border-left:4px solid #b58a2d;border-radius:8px;background:#fff7df;color:#624b20;font-weight:700}
 .log-line.log-connection{margin:4px 0;padding:9px 10px;border:1px solid #bad4e2;border-left:4px solid #4d8fa8;border-radius:8px;background:#eaf5f8;color:#28576a;font-weight:700}
