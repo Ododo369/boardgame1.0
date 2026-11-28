@@ -56,7 +56,7 @@ function publicState(room, viewerId) {
     chainOptions:Object.entries(chainNames).map(([id,name])=>({id:Number(id),name,animals:animals.filter(a=>a.chain===Number(id)).map(a=>({id:a.id,name:a.name,level:a.level,count:a.level===1?7:a.level===2?4:2}))})),
     selectedChains:room.selectedChains||null };
 }
-function note(room, text, type='normal', action=null) { room.log.push({text,type,action}); }
+function note(room, text, type='normal', action=null) { room.log.push({text,type,action,snapshot:snapshotBoard(room)}); }
 function draw(room, player, n=1) {
   if(n>0&&room.bag.length<n){
     let returned=0;const candidates=[];

@@ -76,6 +76,7 @@
 /* The preview floats over nearby log entries and never changes the game columns. */
 .log-snapshot-dock{position:fixed;z-index:10000;display:none;width:min(270px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:12px;background:var(--white);box-shadow:0 10px 34px #17231f45;pointer-events:auto}
 .log-snapshot-dock.active{display:flex;visibility:visible}
+.log-snapshot-button svg{display:block;width:15px;height:15px;fill:#587166}
 .log-snapshot-dock{width:min(294px,calc(100vw - 24px));padding:10px}
 .snapshot-board{width:100%;aspect-ratio:1;grid-template-rows:repeat(3,minmax(0,1fr));gap:4px}
 .snapshot-cell{width:100%;height:100%;min-height:0;aspect-ratio:auto}
