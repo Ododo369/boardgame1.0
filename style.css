@@ -72,5 +72,18 @@
   .log-panel{display:flex;flex-direction:column;min-height:0}
   .log-panel #log{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 }
+
+/* Keep the snapshot dock in the fourth desktop column, beside the history. */
+@media(min-width:1001px){
+  .app{max-width:1540px}
+  .game{grid-template-columns:minmax(200px,240px) minmax(260px,1fr) minmax(190px,230px) minmax(180px,210px);gap:14px;align-items:stretch}
+  .log-panel{grid-column:auto;min-width:0}
+  .log-snapshot-dock{grid-column:auto;grid-row:auto;align-self:stretch;min-width:0;padding:14px;visibility:hidden}
+  .log-snapshot-dock.active{visibility:visible}
+}
+@media(max-width:1000px){
+  .log-snapshot-dock{display:none;grid-column:1/-1}
+  .log-snapshot-dock.active{display:flex;visibility:visible}
+}
 .log-line.log-turn-start{margin:4px 0;padding:9px 10px;border:1px solid #d9c58d;border-left:4px solid #b58a2d;border-radius:8px;background:#fff7df;color:#624b20;font-weight:700}
 .log-line.log-connection{margin:4px 0;padding:9px 10px;border:1px solid #bad4e2;border-left:4px solid #4d8fa8;border-radius:8px;background:#eaf5f8;color:#28576a;font-weight:700}
