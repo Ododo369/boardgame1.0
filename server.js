@@ -33,7 +33,7 @@ function rememberBotVisibleTops(room) {
 function aiViewBoard(room) {
   const known=room.botKnownPieces||new Set();
   return room.board.map(stack=>stack.map((piece,index)=>{
-    if(index===stack.length-1||known.has(piece.uid))return {...piece};
+    if(index===stack.length-1||known.has(piece.uid))return {...piece,effectTriggeredThisTurn:room.effectTriggeredThisTurn?.has(piece.uid)||false};
     return {uid:`unknown-${piece.uid}`,animal:'unknown',level:0,owner:'unknown',unknown:true};
   }));
 }
@@ -80,7 +80,7 @@ function start(room) {
   const countsByLevel={1:7,2:4,3:2};
   if(!room.selectedChains){room.selectedChains=shuffle(Object.keys(chainNames).map(Number)).slice(0,3);}
   const animalTiles=animals.filter(a=>room.selectedChains.includes(a.chain)).flatMap(a=>Array(countsByLevel[a.level]).fill(a.id));
-  room.started=true; room.bag=shuffle([...animalTiles,'chameleon','chameleon','chameleon']);
+  room.started=true;room.effectTriggeredThisTurn=new Set();room.bag=shuffle([...animalTiles,'chameleon','chameleon','chameleon']);
   room.players.forEach(p=>drawOpeningHand(room,p)); room.turn=Math.floor(Math.random()*room.players.length); room.active=null; draw(room,room.players[room.turn]); note(room,`工作開始！每位員工至少負責一個一級靈魂。${room.players[room.turn].name}開始行動。`);
 }
 function pieceLevel(piece) {
@@ -156,8 +156,9 @@ function resolvePendingEffects(room, actor) {
     }
     if(task.type==='reveal'){
       const exposed=room.board[task.cell].at(-1);
-      if(!exposed||exposed.uid!==task.pieceId||room.effectSeen.has(task.pieceId))continue;
+      if(!exposed||exposed.uid!==task.pieceId||room.effectSeen.has(task.pieceId)||room.effectTriggeredThisTurn?.has(task.pieceId))continue;
       room.effectSeen.add(task.pieceId);
+      (room.effectTriggeredThisTurn??=new Set()).add(task.pieceId);
       const revealedSpecies=animals.find(a=>a.id===exposed.animal);
       note(room,task.reason==='create'?`第${task.cell+1}格安排轉生的${revealedSpecies?.name||'動物'}觸發揭露效果。`:`第${task.cell+1}格的${revealedSpecies?.name||'棋子'}被揭露。`,'normal',{kind:'effect',cells:[task.cell],animal:exposed.animal});
       if(exposed.animal==='rabbit'){
@@ -192,7 +193,7 @@ function resolvePendingEffects(room, actor) {
     if(task.type==='reveal-group'){
       const candidates=task.candidates.filter(({cell,pieceId})=>{
         const top=room.board[cell].at(-1);
-        return top?.uid===pieceId&&!room.effectSeen.has(pieceId)&&animals.find(a=>a.id===top.animal)?.trigger==='揭露';
+        return top?.uid===pieceId&&!room.effectSeen.has(pieceId)&&!room.effectTriggeredThisTurn?.has(pieceId)&&animals.find(a=>a.id===top.animal)?.trigger==='揭露';
       });
       if(candidates.length>1){
         room.pendingEffect={type:'reveal-choice',playerId:actor.id,candidates,targets:candidates.map(c=>c.cell)};
@@ -209,6 +210,9 @@ function resolvePendingEffects(room, actor) {
         note(room,`${animal}移動後效果結算前不在目標格最上方，因此不觸發效果。`,'normal',{kind:'effect',cells:[task.target]});
         continue;
       }
+      const triggeredThisTurn=(room.effectTriggeredThisTurn??=new Set());
+      if(triggeredThisTurn.has(task.pieceId))continue;
+      triggeredThisTurn.add(task.pieceId);
       if(found&&found.piece.animal==='mole'&&found.cell===task.target){
         const [mole]=room.board[found.cell].splice(found.index,1);
         room.board[found.cell].unshift(mole);
@@ -258,6 +262,7 @@ function advanceTurn(room, p) {
   if(activePlayers.length===0){room.winner='無人留任';note(room,'所有員工都已成為幽靈，本局無人留任。');return;}
   if(room.players.length){
     room.turn=(currentIndex+1)%room.players.length;
+    room.effectTriggeredThisTurn=new Set();
     const next=room.players[room.turn];
     if(next.ghost){
       room.advanceAfterEffects=next.id;next.ghostActionInProgress=true;
@@ -677,7 +682,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
 const wss=new WebSocketServer({server});
 wss.on('connection',socket=>{let player=null,room=null;socket.on('message',raw=>{let m;try{m=JSON.parse(raw);}catch{return;}
   if(m.type==='createRoom'||m.type==='joinRoom'){const name=String(m.name||'員工').trim().slice(0,16)||'員工';let r;
-    if(m.type==='createRoom'){let c;do{c=code();}while(rooms.has(c));r={code:c,players:[],board:Array.from({length:9},()=>[]),bag:[],started:false,turn:0,active:null,hostId:null,log:[],winner:null,pendingEffect:null,effectQueue:[],effectSeen:new Set(),botKnownPieces:new Set(),nextPieceId:1,lineEvents:[],nextLineEventId:1,eliminationEvent:null,nextEliminationEventId:1,selectedChains:null,advanceAfterEffects:null,botScheduled:false,botThinking:false,botPlan:null};rooms.set(c,r);}
+    if(m.type==='createRoom'){let c;do{c=code();}while(rooms.has(c));r={code:c,players:[],board:Array.from({length:9},()=>[]),bag:[],started:false,turn:0,active:null,hostId:null,log:[],winner:null,pendingEffect:null,effectQueue:[],effectSeen:new Set(),effectTriggeredThisTurn:new Set(),botKnownPieces:new Set(),nextPieceId:1,lineEvents:[],nextLineEventId:1,eliminationEvent:null,nextEliminationEventId:1,selectedChains:null,advanceAfterEffects:null,botScheduled:false,botThinking:false,botPlan:null};rooms.set(c,r);}
     else r=rooms.get(String(m.code||'').toUpperCase());
     if(!r){socket.send(JSON.stringify({type:'error',message:'找不到這個房間代碼。'}));return;}
     if(r.started||r.players.length>=4){socket.send(JSON.stringify({type:'error',message:'房間已開始或人數已滿。'}));return;}

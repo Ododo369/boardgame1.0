@@ -5,6 +5,8 @@ const SPECIES = {
   grasshopper: { chain: 3, level: 1 }, treefrog: { chain: 3, level: 2 }, crocodile: { chain: 3, level: 3 }, chameleon: { chain: 4, level: 0 },
 };
 const ANIMAL_IDS = Object.keys(SPECIES);
+const REVEAL_EFFECTS=new Set(['rabbit','fox','python','seal','orca','treefrog']);
+const AFTER_MOVE_EFFECTS=new Set(['mole','weasel','krill','eagle','grasshopper','crocodile']);
 const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
 const profileStats=Object.create(null);
 function profileCall(name,fn){
@@ -135,7 +137,7 @@ function defenseRisk(board,owner) {
   }
   return risk;
 }
-function boardKey(board) { return board.map(stack=>stack.map(piece=>`${piece.animal}:${piece.owner||''}:${piece.simOrcaGains||0}`).join('.')).join('/'); }
+function boardKey(board) { return board.map(stack=>stack.map(piece=>`${piece.animal}:${piece.owner||''}:${piece.simOrcaGains||0}:${piece.effectTriggeredThisTurn?1:0}`).join('.')).join('/'); }
 
 function generateTurnsImpl(board,allowed,owner,limit=Infinity,reserveKrillMoves=false) {
   const results=[],seen=new Set(),animals=[...new Set(allowed.filter(animal=>SPECIES[animal]))];
@@ -164,7 +166,11 @@ function generateTurnsImpl(board,allowed,owner,limit=Infinity,reserveKrillMoves=
 function generateTurns(...args){return profileCall('generateTurns',()=>generateTurnsImpl(...args));}
 function revealRabbitOutcomesImpl(board,cell,depth=0,hand=[],owner='ai'){
   if(depth>=4)return[board];
-  const exposed=board[cell]?.at(-1);if(!exposed)return[board];
+  let exposed=board[cell]?.at(-1);if(!exposed)return[board];
+  if(REVEAL_EFFECTS.has(exposed.animal)){
+    if(exposed.effectTriggeredThisTurn)return[board];
+    board=cloneBoard(board);board[cell].at(-1).effectTriggeredThisTurn=true;exposed=board[cell].at(-1);
+  }
   const outcomes=[];
   if(exposed.animal==='rabbit'){
     for(const to of adjacent(cell)){const next=cloneBoard(board);move(next,{from:cell,to});outcomes.push(...revealRabbitOutcomes(next,cell,depth+1,hand,owner));}
@@ -202,7 +208,11 @@ function dedupeOutcomes(boards,limit=48){
 }
 function afterMoveOutcomesImpl(board,pieceUid,target,hand,owner,depth=0){
   if(depth>=3)return[board];
-  const found=locate(board,pieceUid);if(!found||found.cell!==target||board[target].at(-1)?.uid!==pieceUid)return[board];
+  let found=locate(board,pieceUid);if(!found||found.cell!==target||board[target].at(-1)?.uid!==pieceUid)return[board];
+  if(AFTER_MOVE_EFFECTS.has(found.piece.animal)){
+    if(found.piece.effectTriggeredThisTurn)return[board];
+    board=cloneBoard(board);found=locate(board,pieceUid);found.piece.effectTriggeredThisTurn=true;
+  }
   const animal=found.piece.animal,outcomes=[];
   if(animal==='mole'){
     const next=cloneBoard(board),moleAt=locate(next,pieceUid),[mole]=next[target].splice(moleAt.index,1);next[target].unshift(mole);
@@ -319,6 +329,22 @@ function bestResponseScoreImpl(board,attacker='human') {
   return best;
 }
 function bestResponseScore(...args){return profileCall('bestResponseScore',()=>bestResponseScoreImpl(...args));}
+function selectDeepCandidate(candidates,owner,maxStates=4,threatWeight=10000){
+  if(!candidates.length)return null;
+  candidates.sort((a,b)=>b.baseScore-a.baseScore);
+  const selected=[],keys=new Set();
+  for(const candidate of candidates){
+    if(!keys.has(candidate.replyKey)&&keys.size>=maxStates)continue;
+    selected.push(candidate);keys.add(candidate.replyKey);
+  }
+  const responseCache=new Map();let best=null,bestScore=-Infinity;
+  for(const candidate of selected){
+    if(!responseCache.has(candidate.replyKey))responseCache.set(candidate.replyKey,bestResponseScore(candidate.after,'opponent'));
+    const score=candidate.baseScore-responseCache.get(candidate.replyKey)*threatWeight;
+    if(score>bestScore){bestScore=score;best=candidate;}
+  }
+  return best?{candidate:best,score:bestScore}:null;
+}
 function chooseTurnPlan(board,hand,owner) {
   // The survival score below accounts for Orca's possible extra soul and may
   // still choose it when a krill move safely offsets that gain.
@@ -338,32 +364,15 @@ function chooseTurnPlan(board,hand,owner) {
       // board objective; a krill move is credited only when it can actually
       // spend a krill from hand on an empty cell.
       const survival=finalHand<6?0:-1e12-(finalHand-5)*1e9;
-      const quickScore=survival+wins*1000000000-defenseRisk(outcome,owner)*500+positionScore(outcome,owner)*10+positionScore(after,owner);
-      candidates.push({option,outcome,after,wins,survival,quickScore,replyKey:boardKey(after)});
+      const baseScore=survival+wins*1000000000-defenseRisk(outcome,owner)*500+positionScore(outcome,owner)*10+positionScore(after,owner);
+      candidates.push({option,outcome,after,baseScore,replyKey:boardKey(after)});
     }
   }
-  if(!candidates.length)return null;
-  candidates.sort((a,b)=>b.quickScore-a.quickScore);
-
-  // Full opponent-turn search is the expensive part. Keep the complete first
-  // layer above, then deeply evaluate only the six strongest distinct reply
-  // boards. This retains survival, immediate wins, and defense in the shortlist.
-  const maxDeepReplies=6,selected=[],selectedKeys=new Set();
-  for(const candidate of candidates){
-    if(!selectedKeys.has(candidate.replyKey)&&selectedKeys.size>=maxDeepReplies)continue;
-    selected.push(candidate);selectedKeys.add(candidate.replyKey);
-  }
-  const responseCache=new Map();let best=null,bestScore=-Infinity;
-  for(const candidate of selected){
-    if(!responseCache.has(candidate.replyKey))responseCache.set(candidate.replyKey,bestResponseScore(candidate.after,'opponent'));
-    const threat=responseCache.get(candidate.replyKey);
-    const score=candidate.survival+candidate.wins*1000000000-threat*10000-defenseRisk(candidate.outcome,owner)*500+positionScore(candidate.outcome,owner)*10+positionScore(candidate.after,owner);
-    if(score>bestScore){bestScore=score;best={create:candidate.option.create,move:candidate.option.move,order:candidate.option.order,score};}
-  }
-  return best;
+  const selected=selectDeepCandidate(candidates,owner);
+  return selected?{create:selected.candidate.option.create,move:selected.candidate.option.move,order:selected.candidate.option.order,score:selected.score}:null;
 }
 function chooseCreate(board,hand,owner) {
-  let best=null,bestScore=-Infinity;const responseCache=new Map();
+  const candidates=[];
   const available=hand;
   for(const animal of [...new Set(available)]){
     for(let cell=0;cell<board.length;cell++){
@@ -372,16 +381,15 @@ function chooseCreate(board,hand,owner) {
       for(const outcome of revealRabbitOutcomes(next,cell,0,hand,owner)){
         const wins=completedLines(outcome).length?1:0,after=cloneBoard(outcome);clearLines(after);
         const finalHand=hand.length-1+newlyTriggeredOrcaCount(board,outcome),survival=finalHand<6?0:-1e12-(finalHand-5)*1e9;
-        const key=boardKey(after),threat=responseCache.has(key)?responseCache.get(key):bestResponseScore(after,'opponent');responseCache.set(key,threat);
-        const score=survival+wins*1000000000-threat*10000-defenseRisk(outcome,owner)*500+positionScore(outcome,owner)*10+positionScore(after,owner);
-        if(score>bestScore){bestScore=score;best={animal,cell};}
+        const baseScore=survival+wins*1000000000-defenseRisk(outcome,owner)*500+positionScore(outcome,owner)*10+positionScore(after,owner);
+        candidates.push({after,baseScore,replyKey:boardKey(after),action:{animal,cell}});
       }
     }
   }
-  return best;
+  return selectDeepCandidate(candidates,owner)?.candidate.action||null;
 }
 function chooseMove(board,owner,hand=[]) {
-  let best=null,bestScore=-Infinity;const responseCache=new Map();
+  const candidates=[];
   for(const action of moves(board)){
     const next=cloneBoard(board);move(next,action);const movedPiece=next[action.to].at(-1);
     let outcomes=revealRabbitOutcomes(next,action.from,0,hand,owner);
@@ -390,14 +398,12 @@ function chooseMove(board,owner,hand=[]) {
     for(const outcome of outcomes){
       const key=boardKey(outcome);if(seen.has(key))continue;seen.add(key);
       const wins=completedLines(outcome).length?1:0,cleared=cloneBoard(outcome);clearLines(cleared);
-      const replyKey=boardKey(cleared),threat=responseCache.has(replyKey)?responseCache.get(replyKey):bestResponseScore(cleared,'opponent');
-      responseCache.set(replyKey,threat);
       const finalHand=hand.length+newlyTriggeredOrcaCount(board,outcome),survival=finalHand<6?0:-1e12-(finalHand-5)*1e9;
-      const score=survival+wins*1000000000-threat*10000-defenseRisk(outcome,owner)*500+positionScore(outcome,owner)*10;
-      if(score>bestScore){bestScore=score;best=action;}
+      const baseScore=survival+wins*1000000000-defenseRisk(outcome,owner)*500+positionScore(outcome,owner)*10;
+      candidates.push({after:cleared,baseScore,replyKey:boardKey(cleared),action});
     }
   }
-  return best;
+  return selectDeepCandidate(candidates,owner)?.candidate.action||null;
 }
 function locate(board,uid) {
   for(let cell=0;cell<board.length;cell++){const index=board[cell].findIndex(piece=>piece.uid===uid);if(index>=0)return{cell,index,piece:board[cell][index]};}
@@ -408,9 +414,14 @@ function strategicValue(board,owner='ai') {
   return wins*1000000000-bestResponseScore(cleared,'opponent')*10000-defenseRisk(board,owner)*500+positionScore(board,owner)*10;
 }
 function chooseTarget(board,targets,simulate,owner='ai') {
-  let best=null,bestScore=-Infinity;
-  for(const to of targets){const next=cloneBoard(board);if(!simulate(next,to))continue;const score=strategicValue(next,owner);if(score>bestScore){bestScore=score;best=to;}}
-  return best;
+  const candidates=[];
+  for(const to of targets){
+    const next=cloneBoard(board);if(!simulate(next,to))continue;
+    const after=cloneBoard(next),wins=completedLines(next).length?1:0;clearLines(after);
+    const baseScore=wins*1000000000-defenseRisk(next,owner)*500+positionScore(next,owner)*10+positionScore(after,owner);
+    candidates.push({after,baseScore,replyKey:boardKey(after),target:to});
+  }
+  return selectDeepCandidate(candidates,owner,3)?.candidate.target??null;
 }
 function cardValue(animal,board,hand) {
   const species=SPECIES[animal];if(!species)return -10;
@@ -425,12 +436,15 @@ function choosePendingAction(board,hand,pending,botId) {
   if(pending.type==='line-choice'){
     // Resolve a winning line first when possible; otherwise remove the line
     // that best improves the board after its top pieces are cleared.
-    let bestIndex=null,bestScore=-Infinity;
+    const candidates=[];
     for(const [lineIndex,line] of (pending.lines||[]).entries()){
       const next=cloneBoard(board);for(const cell of line.cells||[])next[cell]?.pop();
-      const score=strategicValue(next,botId);if(score>bestScore){bestScore=score;bestIndex=lineIndex;}
+      const wins=completedLines(next).length?1:0,after=cloneBoard(next);clearLines(after);
+      const baseScore=wins*1000000000-defenseRisk(next,botId)*500+positionScore(next,botId)*10;
+      candidates.push({after,baseScore,replyKey:boardKey(after),lineIndex});
     }
-    return bestIndex===null?null:{type:'lineChoice',lineIndex:bestIndex};
+    const best=selectDeepCandidate(candidates,botId,3)?.candidate;
+    return best?{type:'lineChoice',lineIndex:best.lineIndex}:null;
   }
   if(pending.type==='fox-return'){
     const count=pending.count||2;
@@ -447,51 +461,60 @@ function choosePendingAction(board,hand,pending,botId) {
       let score=({python:5,orca:4,rabbit:3,fox:2,seal:2})[piece.animal]||0;
       if(piece.animal==='python')score+=adjacent(candidate.cell).filter(cell=>board[cell].length).length*2;
       if(piece.animal==='orca')score+=board.filter((stack,cell)=>stack.length&&cell!==candidate.cell).length;
-      score+=strategicValue(board,botId)*0.01;
       if(score>bestScore){bestScore=score;best=candidate.cell;}
     }
     return best===null?null:{type:'effectMove',to:best};
   }
   if(pending.type==='grasshopper-swap'){
     const grasshopper=locate(board,pending.pieceId);if(!grasshopper)return{type:'grasshopperSwap',handIndex:0};
-    let best=0,bestScore=-Infinity;
+    const candidates=[];
     hand.forEach((animal,handIndex)=>{
       const next=cloneBoard(board),piece=locate(next,pending.pieceId),species=SPECIES[animal];
       if(!piece||!species)return;
       next[piece.cell][piece.index].animal=animal;next[piece.cell][piece.index].level=species.level||undefined;
-      const score=strategicValue(next,botId)-cardValue(animal,board,hand)*0.12;
-      if(score>bestScore){bestScore=score;best=handIndex;}
+      const wins=completedLines(next).length?1:0,after=cloneBoard(next);clearLines(after);
+      const baseScore=wins*1000000000-defenseRisk(next,botId)*500+positionScore(next,botId)*10-cardValue(animal,board,hand)*0.12;
+      candidates.push({after,baseScore,replyKey:boardKey(after),handIndex});
     });
-    return{type:'grasshopperSwap',handIndex:best};
+    return{type:'grasshopperSwap',handIndex:selectDeepCandidate(candidates,botId,3)?.candidate.handIndex??0};
   }
   if(pending.type==='treefrog-swap'){
     const frog=locate(board,pending.pieceId);if(!frog)return null;
-    let best=null,bestScore=-Infinity;
+    const candidates=[];
     for(const to of pending.targets||[]){const next=cloneBoard(board),current=locate(next,pending.pieceId),other=next[to]?.at(-1);if(!current||!other)continue;
       const [frogTop]=next[current.cell].splice(-1),[otherTop]=next[to].splice(-1);next[current.cell].push(otherTop);next[to].push(frogTop);
-      const score=strategicValue(next,botId);if(score>bestScore){bestScore=score;best=to;}
+      const wins=completedLines(next).length?1:0,after=cloneBoard(next);clearLines(after);
+      const baseScore=wins*1000000000-defenseRisk(next,botId)*500+positionScore(next,botId)*10;
+      candidates.push({after,baseScore,replyKey:boardKey(after),target:to});
     }
-    return best===null?null:{type:'effectMove',to:best};
+    const best=selectDeepCandidate(candidates,botId,3)?.candidate;
+    return best?{type:'effectMove',to:best.target}:null;
   }
   if(pending.type==='crocodile-line'){
     const crocodile=locate(board,pending.pieceId);if(!crocodile)return null;
-    let bestIndex=null,bestScore=-Infinity;
+    const candidates=[];
     for(const [lineIndex,line] of (pending.lines||[]).entries()){
       const next=cloneBoard(board);for(const cell of line)if(cell!==crocodile.cell)next[cell].pop();
-      const score=strategicValue(next,botId);if(score>bestScore){bestScore=score;bestIndex=lineIndex;}
+      const wins=completedLines(next).length?1:0,after=cloneBoard(next);clearLines(after);
+      const baseScore=wins*1000000000-defenseRisk(next,botId)*500+positionScore(next,botId)*10;
+      candidates.push({after,baseScore,replyKey:boardKey(after),lineIndex});
     }
-    return bestIndex===null?null:{type:'crocodileLine',lineIndex:bestIndex};
+    const best=selectDeepCandidate(candidates,botId,3)?.candidate;
+    return best?{type:'crocodileLine',lineIndex:best.lineIndex}:null;
   }
   let targets=pending.targets||[];
   if(pending.type==='weasel-select'){
-    let best=null,bestScore=-Infinity;
+    const candidates=[];
     for(const from of targets){const stack=board[from],piece=stack?.at(-1);if(!piece||piece.uid===pending.pieceId)continue;
-      let local=-1;
-      for(const to of adjacent(from)){const next=cloneBoard(board);move(next,{from,to});local=Math.max(local,strategicValue(next,botId));}
-      const score=local+(SPECIES[piece.animal]?.level||0)*0.05;
-      if(score>bestScore){bestScore=score;best=from;}
+      for(const to of adjacent(from)){
+        const next=cloneBoard(board);move(next,{from,to});
+        const wins=completedLines(next).length?1:0,after=cloneBoard(next);clearLines(after);
+        const baseScore=wins*1000000000-defenseRisk(next,botId)*500+positionScore(next,botId)*10+(SPECIES[piece.animal]?.level||0)*0.05;
+        candidates.push({after,baseScore,replyKey:boardKey(after),from});
+      }
     }
-    return best===null?null:{type:'effectMove',to:best};
+    const best=selectDeepCandidate(candidates,botId,3)?.candidate;
+    return best?{type:'effectMove',to:best.from}:null;
   }
   if(pending.type==='rabbit-move'||pending.type==='weasel-target'){
     const from=pending.from,piece=board[from]?.at(-1);if(!piece)return null;
