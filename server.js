@@ -142,7 +142,7 @@ function resolvePendingEffects(room, actor) {
     const task=room.effectQueue.shift();
     if(task.type==='ghost-start'){
       const ghost=room.players.find(player=>player.id===task.playerId);
-      const targets=room.board.map((stack,cell)=>stack.at(-1)?.animal===task.animal?cell:-1).filter(cell=>cell>=0);
+      const targets=room.board.map((stack,cell)=>stack.length&&(task.animal==='chameleon'||stack.at(-1)?.animal===task.animal)?cell:-1).filter(cell=>cell>=0);
       if(!ghost||!targets.length){
         if(ghost){
           ghost.ghostSoul=task.animal;
@@ -312,10 +312,10 @@ function clearConnectionLines(room, lines) {
   }
 }
 function passHandsToNextPlayers(room) {
-  const count=room.players.length;if(count<2)return;
-  const previousHands=room.players.map(player=>player.hand.slice());
-  room.players.forEach((player,index)=>{player.hand=previousHands[(index-1+count)%count];});
-  note(room,'變色龍連線：所有員工將手牌傳給下一位行動的員工。','connection');
+  const employees=room.players.filter(player=>!player.ghost),count=employees.length;if(count<2)return;
+  const previousHands=employees.map(player=>player.hand.slice());
+  employees.forEach((player,index)=>{player.hand=previousHands[(index-1+count)%count];});
+  note(room,'變色龍連線：所有員工將手牌傳給下一位員工，幽靈不參與。','connection');
 }
 function processConnectionRewards(room, actor) {
   while(room.connectionRewardQueue?.length){
@@ -387,7 +387,7 @@ function handle(room,p,msg){
     const pending=room.pendingEffect;
     if(!pending||pending.type!=='ghost-move'||pending.playerId!==p.id||!p.ghost||!pending.targets.includes(msg.from)||!Number.isInteger(msg.to)||!adjacentCells(msg.from).includes(msg.to))return;
     const source=room.board[msg.from],piece=source.at(-1);
-    if(!piece||piece.animal!==pending.animal||!p.ghostSoul)return;
+    if(!piece||(pending.animal!=='chameleon'&&piece.animal!==pending.animal)||!p.ghostSoul)return;
     pushTopBeforeMove(room,msg.from,msg.to);source.pop();placeMovedPiece(room,piece,msg.to);
     room.pendingEffect=null;room.active=null;room.effectQueue=[];room.effectSeen=new Set();room.advanceAfterEffects=p.id;
     note(room,`${p.name}以幽靈身分附身並移動${animals.find(a=>a.id===piece.animal)?.name||'動物'}。`,'normal',{kind:'move',from:msg.from,to:msg.to,animal:piece.animal});
@@ -613,8 +613,9 @@ function runBotStep(room,bot){
       const board=aiViewBoard(room);
       if(room.pendingEffect.type==='ghost-move'){
         const pending=room.pendingEffect,preferred=chooseMove(board,bot.id,bot.hand);
-        let move=preferred&&pending.targets.includes(preferred.from)&&board[preferred.from].at(-1)?.animal===pending.animal&&adjacentCells(preferred.from).includes(preferred.to)?preferred:null;
-        if(!move){const from=pending.targets.find(cell=>room.board[cell].at(-1)?.animal===pending.animal);if(Number.isInteger(from))move={from,to:adjacentCells(from)[0]};}
+        const matchesGhostAnimal=cell=>pending.animal==='chameleon'||board[cell].at(-1)?.animal===pending.animal;
+        let move=preferred&&pending.targets.includes(preferred.from)&&matchesGhostAnimal(preferred.from)&&adjacentCells(preferred.from).includes(preferred.to)?preferred:null;
+        if(!move){const from=pending.targets.find(cell=>room.board[cell].length&&(pending.animal==='chameleon'||room.board[cell].at(-1)?.animal===pending.animal));if(Number.isInteger(from))move={from,to:adjacentCells(from)[0]};}
         if(move)handle(room,bot,{type:'ghostMove',from:move.from,to:move.to});
         return;
       }
