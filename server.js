@@ -50,13 +50,13 @@ function broadcast(room) {
 function publicState(room, viewerId) {
   return { code:room.code, started:room.started, hostId:room.hostId, turn:room.turn, active:room.active,
     players:room.players.map(({id,name,hand,color,connected,isBot})=>({id,name,hand:id===viewerId?hand:[],handCount:hand.length,color,connected,isBot:!!isBot})),
-    board:room.board, bagCount:room.bag.length, log:room.log.slice(-17).map(entry=>typeof entry==='string'?{text:entry,type:'normal',snapshot:snapshotBoard(room)}:{text:entry.text,type:entry.type,snapshot:entry.snapshot||snapshotBoard(room)}), winner:room.winner,
+    board:room.board, bagCount:room.bag.length, log:room.log.slice(-17).map(entry=>typeof entry==='string'?{text:entry,type:'normal',snapshot:snapshotBoard(room)}:{text:entry.text,type:entry.type,action:entry.action||null,snapshot:entry.snapshot||snapshotBoard(room)}), winner:room.winner,
     pendingEffect:room.pendingEffect?{type:room.pendingEffect.type,playerId:room.pendingEffect.playerId,pieceId:room.pendingEffect.pieceId,from:room.pendingEffect.from,targets:room.pendingEffect.targets,lines:room.pendingEffect.lines,...(room.pendingEffect.type==='fox-return'&&room.pendingEffect.playerId===viewerId?{count:room.pendingEffect.count}:{})}:null,
     lineEvents:room.lineEvents||[], eliminationEvent:room.eliminationEvent||null,
     chainOptions:Object.entries(chainNames).map(([id,name])=>({id:Number(id),name,animals:animals.filter(a=>a.chain===Number(id)).map(a=>({id:a.id,name:a.name,level:a.level,count:a.level===1?7:a.level===2?4:2}))})),
     selectedChains:room.selectedChains||null };
 }
-function note(room, text, type='normal') { room.log.push({text,type}); }
+function note(room, text, type='normal', action=null) { room.log.push({text,type,action}); }
 function draw(room, player, n=1) {
   if(n>0&&room.bag.length<n){
     let returned=0;const candidates=[];
@@ -131,32 +131,32 @@ function resolvePendingEffects(room, actor) {
       if(!exposed||exposed.uid!==task.pieceId||room.effectSeen.has(task.pieceId))continue;
       room.effectSeen.add(task.pieceId);
       const revealedSpecies=animals.find(a=>a.id===exposed.animal);
-      note(room,task.reason==='create'?`第${task.cell+1}格安排轉生的${revealedSpecies?.name||'動物'}觸發揭露效果。`:`第${task.cell+1}格的${revealedSpecies?.name||'棋子'}被揭露。`);
+      note(room,task.reason==='create'?`第${task.cell+1}格安排轉生的${revealedSpecies?.name||'動物'}觸發揭露效果。`:`第${task.cell+1}格的${revealedSpecies?.name||'棋子'}被揭露。`,'normal',{kind:'effect',cells:[task.cell],animal:exposed.animal});
       if(exposed.animal==='rabbit'){
         room.pendingEffect={type:'rabbit-move',playerId:actor.id,pieceId:exposed.uid,from:task.cell,targets:adjacentCells(task.cell)};
         return;
       }
       if(exposed.animal==='fox'){
         const count=Math.min(2,room.bag.length);
-        if(count){draw(room,actor,count);room.pendingEffect={type:'fox-return',playerId:actor.id,pieceId:exposed.uid,count};note(room,'赤狐觸發揭露效果，抽取靈魂並選擇交回靈魂庫。');return;}
+        if(count){draw(room,actor,count);room.pendingEffect={type:'fox-return',playerId:actor.id,pieceId:exposed.uid,count};note(room,'赤狐觸發揭露效果，抽取靈魂並選擇交回靈魂庫。','normal',{kind:'effect',cells:[task.cell],animal:'fox'});return;}
       }
       if(exposed.animal==='seal'){
         const handSize=actor.hand.length;
         draw(room,actor,1);
-        if(actor.hand.length>handSize){room.pendingEffect={type:'seal-select',playerId:actor.id,pieceId:exposed.uid,targets:[]};note(room,`${actor.name}觸發海豹揭露效果，抽取1個靈魂後，正在從手中選擇要放到海豹下方的動物。`);return;}
+        if(actor.hand.length>handSize){room.pendingEffect={type:'seal-select',playerId:actor.id,pieceId:exposed.uid,targets:[]};note(room,`${actor.name}觸發海豹揭露效果，抽取1個靈魂後，正在從手中選擇要放到海豹下方的動物。`,'normal',{kind:'effect',cells:[task.cell],animal:'seal'});return;}
         note(room,'海豹觸發揭露效果，但靈魂庫無法抽取靈魂，能力未執行。');
       }
       if(exposed.animal==='treefrog'){
         const targets=adjacentCells(task.cell).filter(cell=>room.board[cell].length);
-        if(targets.length){room.pendingEffect={type:'treefrog-swap',playerId:actor.id,pieceId:exposed.uid,from:task.cell,targets};note(room,'樹蛙觸發揭露效果，選擇相鄰動物交換位置。');return;}
+        if(targets.length){room.pendingEffect={type:'treefrog-swap',playerId:actor.id,pieceId:exposed.uid,from:task.cell,targets};note(room,'樹蛙觸發揭露效果，選擇相鄰動物交換位置。','normal',{kind:'effect',cells:[task.cell],animal:'treefrog'});return;}
       }
       if(exposed.animal==='orca'){
         const targets=room.board.map((stack,i)=>stack.length&&stack.at(-1).uid!==exposed.uid?i:-1).filter(i=>i>=0);
-        if(targets.length){room.pendingEffect={type:'orca-take',playerId:actor.id,pieceId:exposed.uid,targets};note(room,'虎鯨觸發揭露效果，選擇一格拿走動物。');return;}
+        if(targets.length){room.pendingEffect={type:'orca-take',playerId:actor.id,pieceId:exposed.uid,targets};note(room,'虎鯨觸發揭露效果，選擇一格拿走動物。','normal',{kind:'effect',cells:[task.cell],animal:'orca'});return;}
       }
       if(exposed.animal==='python'){
         const targets=adjacentCells(task.cell).filter(cell=>room.board[cell].length);
-        if(targets.length){room.pendingEffect={type:'python-collect',playerId:actor.id,pieceId:exposed.uid,targets};note(room,'蟒蛇觸發揭露效果，選擇一個相鄰格的動物綁走。');return;}
+        if(targets.length){room.pendingEffect={type:'python-collect',playerId:actor.id,pieceId:exposed.uid,targets};note(room,'蟒蛇觸發揭露效果，選擇一個相鄰格的動物綁走。','normal',{kind:'effect',cells:[task.cell],animal:'python'});return;}
       }
       // Other reveal effects are handled by their effect-specific resolvers as they are implemented.
       continue;
@@ -168,7 +168,7 @@ function resolvePendingEffects(room, actor) {
       });
       if(candidates.length>1){
         room.pendingEffect={type:'reveal-choice',playerId:actor.id,candidates,targets:candidates.map(c=>c.cell)};
-        note(room,'多枚棋子同時觸發揭露效果，請選擇一個效果觸發。');return;
+        note(room,'多枚棋子同時觸發揭露效果，請選擇一個效果觸發。','normal',{kind:'effect',cells:candidates.map(candidate=>candidate.cell)});return;
       }
       if(candidates.length===1)room.effectQueue.unshift({type:'reveal',...candidates[0]});
       continue;
@@ -178,13 +178,13 @@ function resolvePendingEffects(room, actor) {
       if(!found||found.cell!==task.target)continue;
       if(room.board[found.cell].at(-1)?.uid!==task.pieceId){
         const animal=animals.find(a=>a.id===found.piece.animal)?.name||'棋子';
-        note(room,`${animal}移動後效果結算前不在目標格最上方，因此不觸發效果。`);
+        note(room,`${animal}移動後效果結算前不在目標格最上方，因此不觸發效果。`,'normal',{kind:'effect',cells:[task.target]});
         continue;
       }
       if(found&&found.piece.animal==='mole'&&found.cell===task.target){
         const [mole]=room.board[found.cell].splice(found.index,1);
         room.board[found.cell].unshift(mole);
-        note(room,'地鼠移動後觸發效果，放至目標格最下方。');
+        note(room,'地鼠移動後觸發效果，放至目標格最下方。','normal',{kind:'effect',cells:[task.target],animal:'mole'});
         queueReveal(room,task.target,true);
       } else if(found&&found.piece.animal==='krill'&&found.cell===task.target){
         const player=room.players.find(q=>q.id===actor.id);
@@ -204,12 +204,12 @@ function resolvePendingEffects(room, actor) {
         if(targets.length){room.pendingEffect={type:'eagle-flight',playerId:actor.id,pieceId:found.piece.uid,from:found.cell,targets};return;}
       } else if(found&&found.piece.animal==='grasshopper'&&found.cell===task.target){
         const player=room.players.find(q=>q.id===actor.id);
-        if(player?.hand.length){room.pendingEffect={type:'grasshopper-swap',playerId:actor.id,pieceId:found.piece.uid,targets:[]};note(room,'蚱蜢觸發移動後能力，正在選擇要交換的手中靈魂。');return;}
+        if(player?.hand.length){room.pendingEffect={type:'grasshopper-swap',playerId:actor.id,pieceId:found.piece.uid,targets:[]};note(room,'蚱蜢觸發移動後能力，正在選擇要交換的手中靈魂。','normal',{kind:'effect',cells:[found.cell],animal:'grasshopper'});return;}
       } else if(found&&found.piece.animal==='crocodile'&&found.cell===task.target){
         // Crocodile may choose any of the four lines passing through its cell,
         // including a line with no other animals on it.
         const lines=boardLines.filter(line=>line.includes(found.cell));
-        if(lines.length){room.pendingEffect={type:'crocodile-line',playerId:actor.id,pieceId:found.piece.uid,targets:[],lines};note(room,'鱷魚觸發移動後能力，正在選擇要清理的路線。');return;}
+        if(lines.length){room.pendingEffect={type:'crocodile-line',playerId:actor.id,pieceId:found.piece.uid,targets:[],lines};note(room,'鱷魚觸發移動後能力，正在選擇要清理的路線。','normal',{kind:'effect',cells:[found.cell],animal:'crocodile'});return;}
       }
     }
   }
@@ -257,7 +257,7 @@ function clearConnectionLines(room, lines) {
   for(const line of lines){
     const event={id:room.nextLineEventId++,cells:line.cells.slice(),kind:line.kind};room.lineEvents.push(event);
     setTimeout(()=>{room.lineEvents=room.lineEvents.filter(e=>e.id!==event.id);broadcast(room);},1500);
-    note(room,line.kind==='chameleon'?'三隻變色龍維持平衡，靈魂回歸冥界。':`${chainNames[line.chain]}完成平衡，靈魂回歸冥界。`,'connection');
+    note(room,line.kind==='chameleon'?'三隻變色龍維持平衡，靈魂回歸冥界。':`${chainNames[line.chain]}完成平衡，靈魂回歸冥界。`,'connection',{kind:'connection',cells:line.cells});
   }
 }
 function resolveLines(room, actor, reward=false) {
@@ -279,7 +279,7 @@ function resolveLines(room, actor, reward=false) {
     const overlaps=found.some((line,index)=>found.slice(index+1).some(other=>line.cells.some(cell=>other.cells.includes(cell))));
     if(overlaps){
       room.pendingEffect={type:'line-choice',playerId:actor.id,lines:found,reward};
-      note(room,`${actor.name}同時完成多條食物鏈，請選擇先清除哪一條。`);
+      note(room,`${actor.name}同時完成多條食物鏈，請選擇先清除哪一條。`,'normal',{kind:'connection',cells:found.flatMap(line=>line.cells)});
       return;
     }
     clearConnectionLines(room,found);
@@ -306,7 +306,7 @@ function handle(room,p,msg){
     grasshopper.piece.animal=chosen;
     if(species.level===0)delete grasshopper.piece.level;else grasshopper.piece.level=species.level;
     p.hand.push('grasshopper');room.pendingEffect=null;
-    note(room,`${p.name}觸發蚱蜢效果，將蚱蜢與手中一個靈魂交換。`);
+    note(room,`${p.name}觸發蚱蜢效果，將蚱蜢與手中一個靈魂交換。`,'normal',{kind:'effect',cells:[grasshopper.cell],animal:'grasshopper'});
     queueReveal(room,grasshopper.cell,true);
     resolvePendingEffects(room,p);broadcast(room);return;
   }
@@ -322,7 +322,7 @@ function handle(room,p,msg){
       if(species?.trigger==='揭露')candidates.push({cell,pieceId:exposed.uid});
     }
     shuffle(room.bag);room.pendingEffect=null;
-    note(room,`${p.name}觸發鱷魚效果，將所選直線上${removed}隻其他動物放回靈魂庫。`);
+    note(room,`${p.name}觸發鱷魚效果，將所選直線上${removed}隻其他動物放回靈魂庫。`,'normal',{kind:'effect',cells:line,animal:'crocodile'});
     if(candidates.length)room.effectQueue.unshift({type:'reveal-group',candidates});
     resolvePendingEffects(room,p);broadcast(room);return;
   }
@@ -336,7 +336,7 @@ function handle(room,p,msg){
       const piece={uid:room.nextPieceId++,animal:'krill',level:1,owner:p.id};
       room.board[msg.to].push(piece);room.pendingEffect=null;
       room.active??={created:false,moved:true};room.active.moved=true;
-      note(room,`${p.name}觸發磷蝦效果，安排一隻磷蝦在空格轉生。`);
+      note(room,`${p.name}觸發磷蝦效果，安排一隻磷蝦在空格轉生。`,'normal',{kind:'effect',cells:[msg.to],animal:'krill'});
       resolvePendingEffects(room,p);broadcast(room);return;
     }
     if(pending.type==='reveal-choice'){
@@ -352,7 +352,7 @@ function handle(room,p,msg){
       if(!frog||frog.piece.animal!=='treefrog'||source.at(-1)?.uid!==frog.piece.uid||!pending.targets.includes(msg.to)||!destination?.length)return;
       const [frogTop]=source.splice(-1),[otherTop]=destination.splice(-1);
       source.push(otherTop);destination.push(frogTop);room.pendingEffect=null;
-      note(room,`${p.name}觸發樹蛙效果，與第${msg.to+1}格的動物交換位置。`);
+      note(room,`${p.name}觸發樹蛙效果，與第${msg.to+1}格的動物交換位置。`,'normal',{kind:'effect',cells:[frog.cell,msg.to],animal:'treefrog'});
       resolvePendingEffects(room,p);broadcast(room);return;
     }
     if(pending.type==='eagle-flight'){
@@ -364,7 +364,7 @@ function handle(room,p,msg){
       const refreshed=findPiece(room,pending.pieceId),[bird]=room.board[refreshed.cell].splice(refreshed.index,1);
       destination.push(bird);
       room.pendingEffect=null;
-      note(room,`${p.name}觸發老鷹效果，將老鷹放到第${msg.to+1}格動物之上。`);
+      note(room,`${p.name}觸發老鷹效果，將老鷹放到第${msg.to+1}格動物之上。`,'normal',{kind:'move',from:refreshed.cell,to:msg.to,animal:'eagle',effect:true});
       const top=room.board[refreshed.cell].at(-1);
       if(top&&top.uid!==previousTop)queueReveal(room,refreshed.cell,true);
       resolvePendingEffects(room,p);broadcast(room);return;
@@ -373,7 +373,7 @@ function handle(room,p,msg){
       const stack=room.board[msg.to],taken=stack.at(-1);
       if(!taken)return;
       stack.pop();p.hand.push(taken.animal);room.pendingEffect=null;
-      note(room,`${p.name}觸發虎鯨效果，將一隻動物拿到手中。`);
+      note(room,`${p.name}觸發虎鯨效果，將一隻動物拿到手中。`,'normal',{kind:'effect',cells:[findPiece(room,pending.pieceId)?.cell,msg.to].filter(Number.isInteger),animal:'orca'});
       queueReveal(room,msg.to,true);
       resolvePendingEffects(room,p);broadcast(room);return;
     }
@@ -384,7 +384,7 @@ function handle(room,p,msg){
       source.pop();const stack=room.board[python.cell],currentPython=stack.findIndex(piece=>piece.uid===pending.pieceId);
       stack.splice(currentPython,0,moved);
       room.pendingEffect=null;
-      note(room,'蟒蛇將所選相鄰格一隻動物綁至自身下方。');
+      note(room,'蟒蛇將所選相鄰格一隻動物綁至自身下方。','normal',{kind:'effect',cells:[python.cell,msg.to],animal:'python'});
       queueReveal(room,msg.to,true);
       resolvePendingEffects(room,p);broadcast(room);return;
     }
@@ -399,7 +399,7 @@ function handle(room,p,msg){
       const source=room.board[pending.from],piece=source.at(-1);
       if(!piece||piece.uid!==pending.pieceId||!pending.targets.includes(msg.to))return;
       source.pop();placeMovedPiece(room,piece,msg.to);room.pendingEffect=null;
-      note(room,`${p.name}觸發黃鼬效果，移動一隻其他動物。`);
+      note(room,`${p.name}觸發黃鼬效果，移動一隻其他動物。`,'normal',{kind:'move',from:pending.from,to:msg.to,animal:piece.animal,effect:true});
       queueReveal(room,pending.from);
       const species=animals.find(a=>a.id===piece.animal);
       if(species?.trigger==='移動'||species?.trigger==='移動後')room.effectQueue.push({type:'after-move',pieceId:piece.uid,target:msg.to});
@@ -409,7 +409,7 @@ function handle(room,p,msg){
     const piece=room.board[pending.from].at(-1);
     if(!piece||piece.uid!==pending.pieceId){room.pendingEffect=null;resolvePendingEffects(room,p);broadcast(room);return;}
     room.board[pending.from].pop();room.board[msg.to].push(piece);room.pendingEffect=null;
-    note(room,`${animals.find(a=>a.id===piece.animal).name}揭露後移動到相鄰格。`);
+    note(room,`${animals.find(a=>a.id===piece.animal).name}揭露後移動到相鄰格。`,'normal',{kind:'move',from:pending.from,to:msg.to,animal:piece.animal,effect:true});
     queueReveal(room,pending.from,true);
     resolvePendingEffects(room,p);broadcast(room);return;
   }
@@ -421,7 +421,7 @@ function handle(room,p,msg){
     const returned=[];
     for(const animal of msg.animals){const index=p.hand.indexOf(animal);returned.push(animal);p.hand.splice(index,1);}
     room.bag.push(...returned);shuffle(room.bag);room.pendingEffect=null;
-    note(room,`${p.name}完成赤狐效果。`);
+    const fox=findPiece(room,pending.pieceId);note(room,`${p.name}完成赤狐效果。`,'normal',{kind:'effect',cells:fox?[fox.cell]:[],animal:'fox'});
     resolvePendingEffects(room,p);broadcast(room);return;
   }
   if(msg.type==='sealChoose'){
@@ -432,7 +432,7 @@ function handle(room,p,msg){
     const species=animals.find(a=>a.id===chosen),piece={uid:room.nextPieceId++,animal:chosen,...(species.level===0?{}:{level:species.level}),owner:p.id};
     if(p.isBot)room.botKnownPieces?.add(piece.uid);
     room.board[seal.cell].splice(seal.index,0,piece);room.pendingEffect=null;
-    note(room,`${p.name}完成海豹效果。`);
+    note(room,`${p.name}完成海豹效果。`,'normal',{kind:'effect',cells:[seal.cell],animal:'seal'});
     resolvePendingEffects(room,p);broadcast(room);return;
   }
   if(msg.type==='start'){
@@ -455,7 +455,7 @@ function handle(room,p,msg){
     else if(!canCreate(room,msg.animal,msg.cell)){note(room,'無法安排轉生：所選格不符合等級規則。');}
     else {
       p.hand.splice(p.hand.indexOf(msg.animal),1); const piece={uid:room.nextPieceId++,animal:msg.animal,...(msg.animal==='chameleon'?{}:{level:animals.find(a=>a.id===msg.animal).level}),owner:p.id}; room.board[msg.cell].push(piece); room.active??={created:false,moved:false};room.active.created=true;
-      room.effectQueue=[];room.effectSeen=new Set();queueReveal(room,msg.cell,false,'create');note(room,`${p.name}安排${animals.find(a=>a.id===msg.animal).name}轉生。`);resolvePendingEffects(room,p);
+      room.effectQueue=[];room.effectSeen=new Set();queueReveal(room,msg.cell,false,'create');note(room,`${p.name}安排${animals.find(a=>a.id===msg.animal).name}轉生。`,'normal',{kind:'create',cell:msg.cell,animal:msg.animal});resolvePendingEffects(room,p);
     }
   }
   if(msg.type==='move' && !room.active?.moved && Number.isInteger(msg.from) && Number.isInteger(msg.to) && msg.from>=0 && msg.from<9 && msg.to>=0 && msg.to<9 && Math.abs(msg.from%3-msg.to%3)+Math.abs(Math.floor(msg.from/3)-Math.floor(msg.to/3))===1 && room.board[msg.from].length){
@@ -466,7 +466,7 @@ function handle(room,p,msg){
       room.effectQueue=[];room.effectSeen=new Set();
       queueReveal(room,msg.from);
       if(species.trigger==='移動'||species.trigger==='移動後')room.effectQueue.push({type:'after-move',pieceId:piece.uid,target:msg.to});
-      note(room,species.id==='eagle'?`${p.name}將老鷹移到相鄰格；移動後可將老鷹放到任意一隻動物上方。`:`${p.name}移動了${species.name}。`);resolvePendingEffects(room,p);
+      note(room,species.id==='eagle'?`${p.name}將老鷹移到相鄰格；移動後可將老鷹放到任意一隻動物上方。`:`${p.name}移動了${species.name}。`,'normal',{kind:'move',from:msg.from,to:msg.to,animal:species.id});resolvePendingEffects(room,p);
     } else room.board[msg.from].push(piece);
   }
   if(msg.type==='skip' && !room.active){draw(room,p,1);note(room,`${p.name}無法完成本回合行動，抽取1個靈魂並跳過。`);if(room.effectQueue.length){room.advanceAfterEffects=p.id;resolvePendingEffects(room,p);}else advanceTurn(room,p);}
