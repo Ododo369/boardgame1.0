@@ -73,17 +73,8 @@
   .log-panel #log{min-height:0;overflow-y:auto;overscroll-behavior:contain}
 }
 
-/* Keep the snapshot dock in the fourth desktop column, beside the history. */
-@media(min-width:1001px){
-  .app{max-width:1540px}
-  .game{grid-template-columns:minmax(200px,240px) minmax(260px,1fr) minmax(190px,230px) minmax(180px,210px);gap:14px;align-items:stretch}
-  .log-panel{grid-column:auto;min-width:0}
-  .log-snapshot-dock{grid-column:auto;grid-row:auto;align-self:stretch;min-width:0;padding:14px;visibility:hidden}
-  .log-snapshot-dock.active{visibility:visible}
-}
-@media(max-width:1000px){
-  .log-snapshot-dock{display:none;grid-column:1/-1}
-  .log-snapshot-dock.active{display:flex;visibility:visible}
-}
+/* The preview floats over nearby log entries and never changes the game columns. */
+.log-snapshot-dock{position:fixed;z-index:10000;display:none;width:min(270px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;padding:12px;background:var(--white);box-shadow:0 10px 34px #17231f45;pointer-events:auto}
+.log-snapshot-dock.active{display:flex;visibility:visible}
 .log-line.log-turn-start{margin:4px 0;padding:9px 10px;border:1px solid #d9c58d;border-left:4px solid #b58a2d;border-radius:8px;background:#fff7df;color:#624b20;font-weight:700}
 .log-line.log-connection{margin:4px 0;padding:9px 10px;border:1px solid #bad4e2;border-left:4px solid #4d8fa8;border-radius:8px;background:#eaf5f8;color:#28576a;font-weight:700}
