@@ -324,14 +324,12 @@ function chooseTurnPlan(board,hand,owner) {
   // still choose it when a krill move safely offsets that gain.
   const available=hand;
   const options=generateTurns(board,available,owner,36,hand.length>=5&&hand.includes('krill'));if(!options.length)return null;
-  let best=null,bestScore=-Infinity;const responseCache=new Map();
+  const candidates=[];
   for(const option of options){
     const seenOutcomes=new Set();
     for(const outcome of turnBoardOutcomes(board,option,hand,owner)){
       const key=boardKey(outcome);if(seenOutcomes.has(key))continue;seenOutcomes.add(key);
       const wins=completedLines(outcome).length?1:0,after=cloneBoard(outcome);clearLines(after);
-      const replyKey=boardKey(after),threat=responseCache.has(replyKey)?responseCache.get(replyKey):bestResponseScore(after,'opponent');
-      responseCache.set(replyKey,threat);
       const finalHand=expectedHandAfterTurn(board,option,hand,outcome);
       // Score the settled board after mandatory effects. In particular, an
       // eagle's first move is not its final location: its flight and any rabbit
@@ -340,9 +338,27 @@ function chooseTurnPlan(board,hand,owner) {
       // board objective; a krill move is credited only when it can actually
       // spend a krill from hand on an empty cell.
       const survival=finalHand<6?0:-1e12-(finalHand-5)*1e9;
-      const score=survival+wins*1000000000-threat*10000-defenseRisk(outcome,owner)*500+positionScore(outcome,owner)*10+positionScore(after,owner);
-      if(score>bestScore){bestScore=score;best={create:option.create,move:option.move,order:option.order,score};}
+      const quickScore=survival+wins*1000000000-defenseRisk(outcome,owner)*500+positionScore(outcome,owner)*10+positionScore(after,owner);
+      candidates.push({option,outcome,after,wins,survival,quickScore,replyKey:boardKey(after)});
     }
+  }
+  if(!candidates.length)return null;
+  candidates.sort((a,b)=>b.quickScore-a.quickScore);
+
+  // Full opponent-turn search is the expensive part. Keep the complete first
+  // layer above, then deeply evaluate only the six strongest distinct reply
+  // boards. This retains survival, immediate wins, and defense in the shortlist.
+  const maxDeepReplies=6,selected=[],selectedKeys=new Set();
+  for(const candidate of candidates){
+    if(!selectedKeys.has(candidate.replyKey)&&selectedKeys.size>=maxDeepReplies)continue;
+    selected.push(candidate);selectedKeys.add(candidate.replyKey);
+  }
+  const responseCache=new Map();let best=null,bestScore=-Infinity;
+  for(const candidate of selected){
+    if(!responseCache.has(candidate.replyKey))responseCache.set(candidate.replyKey,bestResponseScore(candidate.after,'opponent'));
+    const threat=responseCache.get(candidate.replyKey);
+    const score=candidate.survival+candidate.wins*1000000000-threat*10000-defenseRisk(candidate.outcome,owner)*500+positionScore(candidate.outcome,owner)*10+positionScore(candidate.after,owner);
+    if(score>bestScore){bestScore=score;best={create:candidate.option.create,move:candidate.option.move,order:candidate.option.order,score};}
   }
   return best;
 }
