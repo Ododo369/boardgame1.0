@@ -37,11 +37,20 @@ function aiViewBoard(room) {
     return {uid:`unknown-${piece.uid}`,animal:'unknown',level:0,owner:'unknown',unknown:true};
   }));
 }
-function broadcast(room) { rememberBotVisibleTops(room);for (const p of room.players) if (p.socket?.readyState === 1) p.socket.send(JSON.stringify({ type:'state', state: publicState(room,p.id) })); scheduleBot(room); }
+function snapshotBoard(room) {
+  return room.board.map(stack=>{const top=stack.at(-1);return top?{animal:top.animal,count:stack.length}:null;});
+}
+function broadcast(room) {
+  rememberBotVisibleTops(room);
+  const snapshot=snapshotBoard(room);
+  for(const entry of room.log)if(entry&&typeof entry==='object'&&!entry.snapshot)entry.snapshot=snapshot;
+  for (const p of room.players) if (p.socket?.readyState === 1) p.socket.send(JSON.stringify({ type:'state', state: publicState(room,p.id) }));
+  scheduleBot(room);
+}
 function publicState(room, viewerId) {
   return { code:room.code, started:room.started, hostId:room.hostId, turn:room.turn, active:room.active,
     players:room.players.map(({id,name,hand,color,connected,isBot})=>({id,name,hand:id===viewerId?hand:[],handCount:hand.length,color,connected,isBot:!!isBot})),
-    board:room.board, bagCount:room.bag.length, log:room.log.slice(-17), winner:room.winner,
+    board:room.board, bagCount:room.bag.length, log:room.log.slice(-17).map(entry=>typeof entry==='string'?{text:entry,type:'normal',snapshot:snapshotBoard(room)}:{text:entry.text,type:entry.type,snapshot:entry.snapshot||snapshotBoard(room)}), winner:room.winner,
     pendingEffect:room.pendingEffect?{type:room.pendingEffect.type,playerId:room.pendingEffect.playerId,pieceId:room.pendingEffect.pieceId,from:room.pendingEffect.from,targets:room.pendingEffect.targets,lines:room.pendingEffect.lines,...(room.pendingEffect.type==='fox-return'&&room.pendingEffect.playerId===viewerId?{count:room.pendingEffect.count}:{})}:null,
     lineEvents:room.lineEvents||[], eliminationEvent:room.eliminationEvent||null,
     chainOptions:Object.entries(chainNames).map(([id,name])=>({id:Number(id),name,animals:animals.filter(a=>a.chain===Number(id)).map(a=>({id:a.id,name:a.name,level:a.level,count:a.level===1?7:a.level===2?4:2}))})),
