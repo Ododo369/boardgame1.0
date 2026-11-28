@@ -67,7 +67,7 @@ function draw(room, player, n=1) {
       if(exposed&&animals.find(a=>a.id===exposed.animal)?.trigger==='揭露')candidates.push({cell,pieceId:exposed.uid});
     }
     if(candidates.length)room.effectQueue.unshift({type:'reveal-group',candidates});
-    if(returned){shuffle(room.bag);note(room,`冥界靈魂庫不足以分派${n}個靈魂，已將棋盤各格動物的靈魂收回並重新洗勻。`);}
+    if(returned){shuffle(room.bag);note(room,`靈魂庫不足以分派${n}個靈魂，已將現世各棲息格最上方動物的靈魂收回並重新洗勻。`);}
   }
   for(let i=0;i<n&&room.bag.length;i++)player.hand.push(room.bag.pop());
 }
@@ -81,7 +81,7 @@ function start(room) {
   if(!room.selectedChains){room.selectedChains=shuffle(Object.keys(chainNames).map(Number)).slice(0,3);}
   const animalTiles=animals.filter(a=>room.selectedChains.includes(a.chain)).flatMap(a=>Array(countsByLevel[a.level]).fill(a.id));
   room.started=true;room.effectTriggeredThisTurn=new Set();room.bag=shuffle([...animalTiles,'chameleon','chameleon','chameleon']);
-  room.players.forEach(p=>drawOpeningHand(room,p)); room.turn=Math.floor(Math.random()*room.players.length); room.active=null; draw(room,room.players[room.turn]); note(room,`工作開始！每位員工至少負責一個一級靈魂。${room.players[room.turn].name}開始行動。`);
+  room.players.forEach(p=>drawOpeningHand(room,p)); room.turn=Math.floor(Math.random()*room.players.length); room.active=null; draw(room,room.players[room.turn]); note(room,`試煉開始！每位實習生起始至少有一枚一級靈魂。${room.players[room.turn].name}開始回合。`);
 }
 function pieceLevel(piece) {
   return piece.level ?? animals.find(x=>x.id===piece.animal)?.level ?? 0;
@@ -146,7 +146,7 @@ function resolvePendingEffects(room, actor) {
       if(!ghost||!targets.length){
         if(ghost){
           ghost.ghostSoul=task.animal;
-          note(room,`幽靈${ghost.name}找不到可附身的${animals.find(a=>a.id===task.animal)?.name||'動物'}，結束值勤並歸還手中所有棋子。`);
+          note(room,`遊魂${ghost.name}找不到可附身的${animals.find(a=>a.id===task.animal)?.name||'動物'}，結束本回合並將手中所有棋子放回靈魂庫。`);
           completeGhostAction(room,ghost);
         }else{room.bag.push(task.animal);shuffle(room.bag);}
         continue;
@@ -252,14 +252,14 @@ function advanceTurn(room, p) {
   if(p.ghost&&p.ghostActionInProgress)completeGhostAction(room,p);
   const eliminated=!p.ghost&&p.hand.length>=6;
   if(eliminated){
-    note(room,`${p.name}回合結束時負責的靈魂達${p.hand.length}個（至少6個），遭上頭解聘並成為幽靈；手中靈魂交還靈魂庫。`);
+    note(room,`${p.name}回合結束時手中有 ${p.hand.length} 枚靈魂（至少 6 枚），失去成為正職員工的資格並化為遊魂；手中靈魂放回靈魂庫。`);
     room.eliminationEvent={id:room.nextEliminationEventId++,playerName:p.name,handCount:p.hand.length};
     if(p.socket?.readyState===1)p.socket.send(JSON.stringify({type:'eliminated',event:room.eliminationEvent}));
     room.bag.push(...p.hand);p.hand=[];p.ghost=true;p.ghostSoul=null;p.ghostActed=false;shuffle(room.bag);
   }
   const activePlayers=room.players.filter(player=>!player.ghost);
-  if(activePlayers.length===1&&room.players.filter(player=>player.ghost).every(player=>player.ghostActed)){room.winner=activePlayers[0].name;note(room,`${room.winner}成為本月最佳員工，獲得勝利！`);return;}
-  if(activePlayers.length===0){room.winner='無人留任';note(room,'所有員工都已成為幽靈，本局無人留任。');return;}
+  if(activePlayers.length===1&&room.players.filter(player=>player.ghost).every(player=>player.ghostActed)){room.winner=activePlayers[0].name;note(room,`${room.winner}通過試煉，成為正職員工！`);return;}
+  if(activePlayers.length===0){room.winner='無人留任';note(room,'所有實習生都已成為遊魂，無人通過試煉。');return;}
   if(room.players.length){
     room.turn=(currentIndex+1)%room.players.length;
     room.effectTriggeredThisTurn=new Set();
@@ -269,9 +269,9 @@ function advanceTurn(room, p) {
       const handSizeBeforeDraw=next.hand.length;
       draw(room,next,1);
       next.ghostSoul=next.hand.length>handSizeBeforeDraw?next.hand.pop()||null:null;
-      if(next.ghostSoul){room.effectQueue.push({type:'ghost-start',playerId:next.id,animal:next.ghostSoul});note(room,`${next.name}開始幽靈值勤，公開抽到${animals.find(a=>a.id===next.ghostSoul)?.name||'一枚棋子'}。`,'turn-start');}
-      else note(room,`${next.name}開始幽靈值勤，但靈魂庫沒有棋子可抽。`,'turn-start');
-    } else {draw(room,next,1);note(room,`${next.name}開始值勤。`,'turn-start');}
+      if(next.ghostSoul){room.effectQueue.push({type:'ghost-start',playerId:next.id,animal:next.ghostSoul});note(room,`${next.name}開始遊魂回合，公開抽到${animals.find(a=>a.id===next.ghostSoul)?.name||'一枚棋子'}。`,'turn-start');}
+      else note(room,`${next.name}開始遊魂回合，但靈魂庫沒有棋子可抽。`,'turn-start');
+    } else {draw(room,next,1);note(room,`${next.name}開始回合。`,'turn-start');}
     if(room.effectQueue.length)resolvePendingEffects(room,next);
     else if(next.ghost&&!next.ghostSoul){room.advanceAfterEffects=null;resolveLines(room,next);advanceTurn(room,next);}
   }
@@ -280,7 +280,7 @@ function completeGhostAction(room, player) {
   if(!player?.ghost||!player.ghostActionInProgress)return;
   const returned=[...player.hand];player.hand=[];
   if(player.ghostSoul)returned.push(player.ghostSoul);
-  if(returned.length){room.bag.push(...returned);shuffle(room.bag);note(room,`${player.name}完成幽靈值勤，將手中 ${returned.length} 枚棋子放回靈魂庫。`);}
+  if(returned.length){room.bag.push(...returned);shuffle(room.bag);note(room,`${player.name}完成遊魂回合，將手中 ${returned.length} 枚靈魂放回靈魂庫。`);}
   player.ghostSoul=null;
   player.ghostActionInProgress=false;player.ghostActed=true;
 }
@@ -315,7 +315,7 @@ function passHandsToNextPlayers(room) {
   const employees=room.players.filter(player=>!player.ghost),count=employees.length;if(count<2)return;
   const previousHands=employees.map(player=>player.hand.slice());
   employees.forEach((player,index)=>{player.hand=previousHands[(index-1+count)%count];});
-  note(room,'變色龍連線：所有員工將手牌傳給下一位員工，幽靈不參與。','connection');
+  note(room,'變色龍連線：所有實習生將手牌傳給下一位實習生，遊魂不參與。','connection');
 }
 function processConnectionRewards(room, actor) {
   while(room.connectionRewardQueue?.length){
@@ -326,9 +326,9 @@ function processConnectionRewards(room, actor) {
       note(room,`${recipient.name}因連線獎勵抽取 1 枚棋子。`,'connection');
     } else if(recipient.hand.length){
       room.pendingEffect={type:'combo-return',playerId:recipient.id};
-      note(room,`${recipient.name}因連線輪到自己，請選擇手中 1 枚棋子放回抽袋。`,'connection');
+      note(room,`${recipient.name}因連線輪到自己，請選擇手中 1 枚棋子放回靈魂庫。`,'connection');
       return;
-    } else note(room,`${recipient.name}因連線輪到自己，但手中沒有棋子可放回抽袋。`,'connection');
+    } else note(room,`${recipient.name}因連線輪到自己，但手中沒有棋子可放回靈魂庫。`,'connection');
   }
   room.connectionRewardQueue=null;
 }
@@ -390,7 +390,7 @@ function handle(room,p,msg){
     if(!piece||(pending.animal!=='chameleon'&&piece.animal!==pending.animal)||!p.ghostSoul)return;
     pushTopBeforeMove(room,msg.from,msg.to);source.pop();placeMovedPiece(room,piece,msg.to);
     room.pendingEffect=null;room.active=null;room.effectQueue=[];room.effectSeen=new Set();room.advanceAfterEffects=p.id;
-    note(room,`${p.name}以幽靈身分附身並移動${animals.find(a=>a.id===piece.animal)?.name||'動物'}。`,'normal',{kind:'move',from:msg.from,to:msg.to,animal:piece.animal});
+    note(room,`${p.name}以遊魂身分附身並移動${animals.find(a=>a.id===piece.animal)?.name||'動物'}。`,'normal',{kind:'move',from:msg.from,to:msg.to,animal:piece.animal});
     queueReveal(room,msg.from);
     if(['移動','移動後'].includes(animals.find(a=>a.id===piece.animal)?.trigger))room.effectQueue.push({type:'after-move',pieceId:piece.uid,target:msg.to});
     resolvePendingEffects(room,p);broadcast(room);return;
@@ -411,7 +411,7 @@ function handle(room,p,msg){
     const pending=room.pendingEffect;
     if(!pending||pending.type!=='combo-return'||pending.playerId!==p.id||!Number.isInteger(msg.handIndex)||msg.handIndex<0||msg.handIndex>=p.hand.length)return;
     const [returned]=p.hand.splice(msg.handIndex,1);room.bag.push(returned);shuffle(room.bag);room.pendingEffect=null;
-    note(room,`${p.name}將 1 枚棋子放回抽袋，作為連線獎勵。`,'connection');
+    note(room,`${p.name}將 1 枚棋子放回靈魂庫，作為連線獎勵。`,'connection');
     processConnectionRewards(room,p);
     if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=p.id;if(!room.pendingEffect)resolvePendingEffects(room,p);}
     else {room.connectionRewardQueue=null;room.advanceAfterEffects=null;advanceTurn(room,p);}
@@ -682,25 +682,25 @@ function runBotStep(room,bot){
 const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://localhost');let file=u.pathname==='/'?'index.html':u.pathname.slice(1);if(file.includes('..')){res.writeHead(400).end();return;}const target=path.join(__dirname,file);fs.readFile(target,(err,data)=>{if(err){res.writeHead(404).end('Not found');return;}res.setHeader('Content-Type',target.endsWith('.js')?'text/javascript; charset=utf-8':target.endsWith('.css')?'text/css; charset=utf-8':'text/html; charset=utf-8');res.end(data);});});
 const wss=new WebSocketServer({server});
 wss.on('connection',socket=>{let player=null,room=null;socket.on('message',raw=>{let m;try{m=JSON.parse(raw);}catch{return;}
-  if(m.type==='createRoom'||m.type==='joinRoom'){const name=String(m.name||'員工').trim().slice(0,16)||'員工';let r;
+  if(m.type==='createRoom'||m.type==='joinRoom'){const name=String(m.name||'實習生').trim().slice(0,16)||'實習生';let r;
     if(m.type==='createRoom'){let c;do{c=code();}while(rooms.has(c));r={code:c,players:[],board:Array.from({length:9},()=>[]),bag:[],started:false,turn:0,active:null,hostId:null,log:[],winner:null,pendingEffect:null,effectQueue:[],effectSeen:new Set(),effectTriggeredThisTurn:new Set(),botKnownPieces:new Set(),nextPieceId:1,lineEvents:[],nextLineEventId:1,eliminationEvent:null,nextEliminationEventId:1,selectedChains:null,advanceAfterEffects:null,botScheduled:false,botThinking:false,botPlan:null};rooms.set(c,r);}
     else r=rooms.get(String(m.code||'').toUpperCase());
     if(!r){socket.send(JSON.stringify({type:'error',message:'找不到這個房間代碼。'}));return;}
     if(r.started||r.players.length>=4){socket.send(JSON.stringify({type:'error',message:'房間已開始或人數已滿。'}));return;}
     const seat=Array.from({length:4},(_,index)=>index).find(index=>!r.players.some(existing=>existing.seat===index));
     player={id:Math.random().toString(36).slice(2),name,seat,color:colors[seat],hand:[],connected:true,socket,isBot:false};room=r;r.players.push(player);r.players.sort((a,b)=>a.seat-b.seat);if(!r.hostId)r.hostId=player.id;
-    note(r,`${name}加入部門值勤。`);socket.send(JSON.stringify({type:'joined',id:player.id}));
+    note(r,`${name}加入轉生局試煉。`);socket.send(JSON.stringify({type:'joined',id:player.id}));
     broadcast(r);return;
   }
   if(m.type==='addBot'){
     if(!room||!player){socket.send(JSON.stringify({type:'error',message:'請先加入房間。'}));return;}
     const seat=Number(m.seat);
     if(room.started||room.players.length>=4||!Number.isInteger(seat)||seat<0||seat>3||room.players.some(existing=>existing.seat===seat)){socket.send(JSON.stringify({type:'error',message:'這個位置目前無法加入 AI。'}));return;}
-    const bot={id:`bot-${room.code}-${seat}-${Math.random().toString(36).slice(2,6)}`,name:`AI 員工 ${seat+1}`,seat,color:colors[seat],hand:[],connected:true,socket:null,isBot:true};
-    room.players.push(bot);room.players.sort((a,b)=>a.seat-b.seat);note(room,`${bot.name}加入部門值勤。`);broadcast(room);return;
+    const bot={id:`bot-${room.code}-${seat}-${Math.random().toString(36).slice(2,6)}`,name:`AI 實習生 ${seat+1}`,seat,color:colors[seat],hand:[],connected:true,socket:null,isBot:true};
+    room.players.push(bot);room.players.sort((a,b)=>a.seat-b.seat);note(room,`${bot.name}加入轉生局試煉。`);broadcast(room);return;
   }
   if(room&&player)handle(room,player,m);
- });socket.on('close',()=>{if(room&&player){player.connected=false;note(room,`${player.name}暫時離開值勤。`);broadcast(room);}});});
+ });socket.on('close',()=>{if(room&&player){player.connected=false;note(room,`${player.name}暫時離開房間。`);broadcast(room);}});});
 server.listen(PORT,'0.0.0.0',()=>console.log(`Abstract Tabletop is listening on ${PORT}`));
 
 
