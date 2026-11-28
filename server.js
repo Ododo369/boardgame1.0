@@ -49,7 +49,7 @@ function broadcast(room) {
 }
 function publicState(room, viewerId) {
   return { code:room.code, started:room.started, hostId:room.hostId, turn:room.turn, active:room.active,
-    players:room.players.map(({id,name,hand,color,connected,isBot})=>({id,name,hand:id===viewerId?hand:[],handCount:hand.length,color,connected,isBot:!!isBot})),
+    players:room.players.map(({id,name,hand,color,connected,isBot,seat})=>({id,name,hand:id===viewerId?hand:[],handCount:hand.length,color,connected,isBot:!!isBot,seat})),
     board:room.board, bagCount:room.bag.length, log:room.log.slice(-17).map(entry=>typeof entry==='string'?{text:entry,type:'normal',snapshot:snapshotBoard(room)}:{text:entry.text,type:entry.type,action:entry.action||null,snapshot:entry.snapshot||snapshotBoard(room)}), winner:room.winner,
     pendingEffect:room.pendingEffect?{type:room.pendingEffect.type,playerId:room.pendingEffect.playerId,pieceId:room.pendingEffect.pieceId,from:room.pendingEffect.from,targets:room.pendingEffect.targets,lines:room.pendingEffect.lines,...(room.pendingEffect.type==='fox-return'&&room.pendingEffect.playerId===viewerId?{count:room.pendingEffect.count}:{})}:null,
     lineEvents:room.lineEvents||[], eliminationEvent:room.eliminationEvent||null,
@@ -474,9 +474,8 @@ function handle(room,p,msg){
 }
 function scheduleBot(room,delay=520){
   if(!room.started||room.winner||room.botScheduled||room.botThinking)return;
-  const bot=room.players.find(player=>player.isBot);if(!bot)return;
-  const botActs=room.pendingEffect?room.pendingEffect.playerId===bot.id:room.players[room.turn]?.id===bot.id;
-  if(!botActs)return;
+  const bot=room.pendingEffect?room.players.find(player=>player.isBot&&player.id===room.pendingEffect.playerId):room.players[room.turn]?.isBot?room.players[room.turn]:null;
+  if(!bot)return;
   room.botScheduled=true;
   setTimeout(()=>{room.botScheduled=false;runBotStep(room,bot);},delay);
 }
@@ -544,15 +543,22 @@ function runBotStep(room,bot){
 const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://localhost');let file=u.pathname==='/'?'index.html':u.pathname.slice(1);if(file.includes('..')){res.writeHead(400).end();return;}const target=path.join(__dirname,file);fs.readFile(target,(err,data)=>{if(err){res.writeHead(404).end('Not found');return;}res.setHeader('Content-Type',target.endsWith('.js')?'text/javascript; charset=utf-8':target.endsWith('.css')?'text/css; charset=utf-8':'text/html; charset=utf-8');res.end(data);});});
 const wss=new WebSocketServer({server});
 wss.on('connection',socket=>{let player=null,room=null;socket.on('message',raw=>{let m;try{m=JSON.parse(raw);}catch{return;}
-  if(m.type==='createRoom'||m.type==='createSoloRoom'||m.type==='joinRoom'){const name=String(m.name||'員工').trim().slice(0,16)||'員工';const solo=m.type==='createSoloRoom';let r;
-    if(m.type==='createRoom'||solo){let c;do{c=code();}while(rooms.has(c));r={code:c,players:[],board:Array.from({length:9},()=>[]),bag:[],started:false,turn:0,active:null,hostId:null,log:[],winner:null,pendingEffect:null,effectQueue:[],effectSeen:new Set(),botKnownPieces:new Set(),nextPieceId:1,lineEvents:[],nextLineEventId:1,eliminationEvent:null,nextEliminationEventId:1,selectedChains:null,advanceAfterEffects:null,botScheduled:false,botThinking:false,botPlan:null};rooms.set(c,r);}
+  if(m.type==='createRoom'||m.type==='joinRoom'){const name=String(m.name||'員工').trim().slice(0,16)||'員工';let r;
+    if(m.type==='createRoom'){let c;do{c=code();}while(rooms.has(c));r={code:c,players:[],board:Array.from({length:9},()=>[]),bag:[],started:false,turn:0,active:null,hostId:null,log:[],winner:null,pendingEffect:null,effectQueue:[],effectSeen:new Set(),botKnownPieces:new Set(),nextPieceId:1,lineEvents:[],nextLineEventId:1,eliminationEvent:null,nextEliminationEventId:1,selectedChains:null,advanceAfterEffects:null,botScheduled:false,botThinking:false,botPlan:null};rooms.set(c,r);}
     else r=rooms.get(String(m.code||'').toUpperCase());
     if(!r){socket.send(JSON.stringify({type:'error',message:'找不到這個房間代碼。'}));return;}
     if(r.started||r.players.length>=4){socket.send(JSON.stringify({type:'error',message:'房間已開始或人數已滿。'}));return;}
-    player={id:Math.random().toString(36).slice(2),name,color:colors[r.players.length],hand:[],connected:true,socket,isBot:false};room=r;r.players.push(player);if(!r.hostId)r.hostId=player.id;
-    if(solo)r.players.push({id:`bot-${r.code}`,name:'AI 員工',color:'#7047a3',hand:[],connected:true,socket:null,isBot:true});
+    const seat=Array.from({length:4},(_,index)=>index).find(index=>!r.players.some(existing=>existing.seat===index));
+    player={id:Math.random().toString(36).slice(2),name,seat,color:colors[seat],hand:[],connected:true,socket,isBot:false};room=r;r.players.push(player);r.players.sort((a,b)=>a.seat-b.seat);if(!r.hostId)r.hostId=player.id;
     note(r,`${name}加入部門值勤。`);socket.send(JSON.stringify({type:'joined',id:player.id}));
     broadcast(r);return;
+  }
+  if(m.type==='addBot'){
+    if(!room||!player){socket.send(JSON.stringify({type:'error',message:'請先加入房間。'}));return;}
+    const seat=Number(m.seat);
+    if(room.started||room.players.length>=4||!Number.isInteger(seat)||seat<0||seat>3||room.players.some(existing=>existing.seat===seat)){socket.send(JSON.stringify({type:'error',message:'這個位置目前無法加入 AI。'}));return;}
+    const bot={id:`bot-${room.code}-${seat}-${Math.random().toString(36).slice(2,6)}`,name:`AI 員工 ${seat+1}`,seat,color:colors[seat],hand:[],connected:true,socket:null,isBot:true};
+    room.players.push(bot);room.players.sort((a,b)=>a.seat-b.seat);note(room,`${bot.name}加入部門值勤。`);broadcast(room);return;
   }
   if(room&&player)handle(room,player,m);
  });socket.on('close',()=>{if(room&&player){player.connected=false;note(room,`${player.name}暫時離開值勤。`);broadcast(room);}});});
