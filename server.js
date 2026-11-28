@@ -123,20 +123,6 @@ function placeMovedPiece(room, piece, targetCell) {
   if(coveredTop)room.effectSeen.delete(coveredTop.uid);
   room.board[targetCell].push(piece);
 }
-function pushFullStack(room, from, to) {
-  const target=room.board[to];if(target.length<4)return false;
-  const fromRow=Math.floor(from/3),fromCol=from%3,toRow=Math.floor(to/3),toCol=to%3;
-  const rowStep=Math.sign(toRow-fromRow),colStep=Math.sign(toCol-fromCol);
-  if((rowStep===0&&colStep===0)||(rowStep!==0&&colStep!==0&&Math.abs(toRow-fromRow)!==Math.abs(toCol-fromCol)))return false;
-  const beyondRow=toRow+rowStep,beyondCol=toCol+colStep;
-  if(beyondRow<0||beyondRow>2||beyondCol<0||beyondCol>2)return false;
-  const beyond=beyondRow*3+beyondCol,pushed=target.pop();
-  placeMovedPiece(room,pushed,beyond);
-  const exposed=target.at(-1);if(exposed)room.effectSeen.delete(exposed.uid);
-  const name=animals.find(animal=>animal.id===pushed.animal)?.name||'動物';
-  note(room,`第${to+1}格堆疊達 4 枚，將最上方的${name}推至第${beyond+1}格。`,'normal',{kind:'effect',cells:[to,beyond],animal:pushed.animal});
-  return true;
-}
 function resolvePendingEffects(room, actor) {
   while(room.effectQueue.length){
     const task=room.effectQueue.shift();
@@ -369,7 +355,7 @@ function handle(room,p,msg){
     if(!pending||pending.type!=='ghost-move'||pending.playerId!==p.id||!p.ghost||!pending.targets.includes(msg.from)||!Number.isInteger(msg.to)||!adjacentCells(msg.from).includes(msg.to))return;
     const source=room.board[msg.from],piece=source.at(-1);
     if(!piece||piece.animal!==pending.animal||!p.ghostSoul)return;
-    pushFullStack(room,msg.from,msg.to);source.pop();placeMovedPiece(room,piece,msg.to);
+    source.pop();placeMovedPiece(room,piece,msg.to);
     room.pendingEffect=null;room.active=null;room.effectQueue=[];room.effectSeen=new Set();room.advanceAfterEffects=p.id;
     note(room,`${p.name}以幽靈身分附身並移動${animals.find(a=>a.id===piece.animal)?.name||'動物'}。`,'normal',{kind:'move',from:msg.from,to:msg.to,animal:piece.animal});
     queueReveal(room,msg.from);
@@ -500,7 +486,7 @@ function handle(room,p,msg){
     if(pending.type==='weasel-target'){
       const source=room.board[pending.from],piece=source.at(-1);
       if(!piece||piece.uid!==pending.pieceId||!pending.targets.includes(msg.to))return;
-      pushFullStack(pending.from,msg.to);source.pop();placeMovedPiece(room,piece,msg.to);room.pendingEffect=null;
+      source.pop();placeMovedPiece(room,piece,msg.to);room.pendingEffect=null;
       note(room,`${p.name}觸發黃鼬效果，移動一隻其他動物。`,'normal',{kind:'move',from:pending.from,to:msg.to,animal:piece.animal,effect:true});
       queueReveal(room,pending.from);
       const species=animals.find(a=>a.id===piece.animal);
@@ -510,7 +496,7 @@ function handle(room,p,msg){
     if(pending.type!=='rabbit-move')return;
     const piece=room.board[pending.from].at(-1);
     if(!piece||piece.uid!==pending.pieceId){room.pendingEffect=null;resolvePendingEffects(room,p);broadcast(room);return;}
-    pushFullStack(pending.from,msg.to);room.board[pending.from].pop();room.board[msg.to].push(piece);room.pendingEffect=null;
+    room.board[pending.from].pop();room.board[msg.to].push(piece);room.pendingEffect=null;
     note(room,`${animals.find(a=>a.id===piece.animal).name}揭露後移動到相鄰格。`,'normal',{kind:'move',from:pending.from,to:msg.to,animal:piece.animal,effect:true});
     queueReveal(room,pending.from,true);
     resolvePendingEffects(room,p);broadcast(room);return;
@@ -562,7 +548,7 @@ function handle(room,p,msg){
     }
   }
   if(msg.type==='move' && !room.active?.moved && Number.isInteger(msg.from) && Number.isInteger(msg.to) && msg.from>=0 && msg.from<9 && msg.to>=0 && msg.to<9 && Math.abs(msg.from%3-msg.to%3)+Math.abs(Math.floor(msg.from/3)-Math.floor(msg.to/3))===1 && room.board[msg.from].length){
-    pushFullStack(msg.from,msg.to);const piece=room.board[msg.from].pop(); const species=animals.find(a=>a.id===piece.animal);
+    const piece=room.board[msg.from].pop(); const species=animals.find(a=>a.id===piece.animal);
     if(species.id==='chameleon'||species.level>0){
       placeMovedPiece(room,piece,msg.to);
       room.active??={created:false,moved:false};room.active.moved=true;
@@ -581,14 +567,6 @@ function scheduleBot(room,delay=520){
   if(!bot)return;
   room.botScheduled=true;
   setTimeout(()=>{room.botScheduled=false;runBotStep(room,bot);},delay);
-}
-function firstLegalBotMove(room){
-  for(let from=0;from<room.board.length;from++){
-    const top=room.board[from].at(-1);if(!top)continue;
-    const to=adjacentCells(from)[0];
-    if(Number.isInteger(to))return{from,to,animal:top.animal};
-  }
-  return null;
 }
 function runBotStep(room,bot){
   if(room.winner||!room.players.includes(bot))return;
@@ -638,7 +616,7 @@ function runBotStep(room,bot){
       room.botPlan={playerId:bot.id,create:plan.create,move:plan.move,order:plan.order};
       const plannedMove=plan.move&&room.board[plan.move.from]?.at(-1)?.animal===plan.move.animal&&adjacentCells(plan.move.from).includes(plan.move.to);
       if(plan.order==='move-first'&&!room.active?.moved){
-        const action=plannedMove?plan.move:firstLegalBotMove(room);
+        const action=plannedMove?plan.move:chooseMove(aiViewBoard(room),bot.id,bot.hand);
         if(action){handle(room,bot,{type:'move',from:action.from,to:action.to});return;}
       }
       if(!plan.create||!bot.hand.includes(plan.create.animal)||!canCreate(room,plan.create.animal,plan.create.cell)){
@@ -651,13 +629,10 @@ function runBotStep(room,bot){
     }
     if(!room.active?.moved){
       let action=room.botPlan?.playerId===bot.id?room.botPlan.move:null;
-      if(!action||!room.board[action.from]?.length||room.board[action.from].at(-1)?.animal!==action.animal||!adjacentCells(action.from).includes(action.to))action=firstLegalBotMove(room);
+      if(!action||!room.board[action.from]?.length||room.board[action.from].at(-1)?.animal!==action.animal||!adjacentCells(action.from).includes(action.to))action=chooseMove(aiViewBoard(room),bot.id,bot.hand);
       room.botPlan=null;
       if(action)handle(room,bot,{type:'move',from:action.from,to:action.to});
-      else{
-        note(room,`${bot.name}無法完成剩餘行動，抽取1個靈魂並結束執勤。`);
-        draw(room,bot,1);room.active.moved=true;finishAction(room,bot);broadcast(room);
-      }
+      else if(!room.active?.created)handle(room,bot,{type:'skip'});
     }
   }catch(error){
     console.error('AI turn failed:',error);

@@ -30,18 +30,7 @@ function moves(board) {
   board.forEach((stack,from)=>{if(!stack.length)return;for(const to of adjacent(from))out.push({from,to,animal:stack.at(-1).animal});});
   return out;
 }
-function move(board,action) {
-  const target=board[action.to];
-  if(target?.length>=4){
-    const rowStep=Math.sign(Math.floor(action.to/3)-Math.floor(action.from/3));
-    const colStep=Math.sign(action.to%3-action.from%3);
-    const beyondRow=Math.floor(action.to/3)+rowStep,beyondCol=action.to%3+colStep;
-    if(beyondRow>=0&&beyondRow<3&&beyondCol>=0&&beyondCol<3){
-      const pushed=target.pop();board[beyondRow*3+beyondCol].push(pushed);
-    }
-  }
-  const [piece]=board[action.from].splice(-1);if(piece)target.push(piece);
-}
+function move(board,action) { const [piece]=board[action.from].splice(-1);if(piece)board[action.to].push(piece); }
 function completedLines(board) {
   const found=[];
   for(const cells of LINES){
