@@ -6,6 +6,21 @@ const SPECIES = {
 };
 const ANIMAL_IDS = Object.keys(SPECIES);
 const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+const profileStats=Object.create(null);
+function profileCall(name,fn){
+  const started=process.hrtime.bigint();
+  try{return fn();}
+  finally{
+    const entry=profileStats[name]||(profileStats[name]={calls:0,ms:0});
+    entry.calls++;
+    entry.ms+=Number(process.hrtime.bigint()-started)/1e6;
+  }
+}
+function takeAIProfile(){
+  const result=Object.fromEntries(Object.entries(profileStats).map(([name,value])=>[name,{calls:value.calls,ms:Number(value.ms.toFixed(1))}]));
+  for(const name of Object.keys(profileStats))delete profileStats[name];
+  return result;
+}
 
 function cloneBoard(board) { return board.map(stack => stack.map(piece => ({ ...piece }))); }
 function adjacent(cell) {
@@ -122,7 +137,7 @@ function defenseRisk(board,owner) {
 }
 function boardKey(board) { return board.map(stack=>stack.map(piece=>`${piece.animal}:${piece.owner||''}:${piece.simOrcaGains||0}`).join('.')).join('/'); }
 
-function generateTurns(board,allowed,owner,limit=Infinity,reserveKrillMoves=false) {
+function generateTurnsImpl(board,allowed,owner,limit=Infinity,reserveKrillMoves=false) {
   const results=[],seen=new Set(),animals=[...new Set(allowed.filter(animal=>SPECIES[animal]))];
   const save=(next,createAction,moveAction,order)=>{
     const key=boardKey(next);if(seen.has(key))return;seen.add(key);
@@ -146,7 +161,8 @@ function generateTurns(board,allowed,owner,limit=Infinity,reserveKrillMoves=fals
   }
   return selected;
 }
-function revealRabbitOutcomes(board,cell,depth=0,hand=[],owner='ai'){
+function generateTurns(...args){return profileCall('generateTurns',()=>generateTurnsImpl(...args));}
+function revealRabbitOutcomesImpl(board,cell,depth=0,hand=[],owner='ai'){
   if(depth>=4)return[board];
   const exposed=board[cell]?.at(-1);if(!exposed)return[board];
   const outcomes=[];
@@ -165,6 +181,7 @@ function revealRabbitOutcomes(board,cell,depth=0,hand=[],owner='ai'){
   // hidden behind an unknown-piece marker rather than being guessed.
   return outcomes.length?dedupeOutcomes(outcomes):[board];
 }
+function revealRabbitOutcomes(...args){return profileCall('revealRabbitOutcomes',()=>revealRabbitOutcomesImpl(...args));}
 function eagleFlightOutcomes(board,eagleUid,hand=[],owner='ai'){
   const eagle=locate(board,eagleUid);
   if(!eagle||board[eagle.cell].at(-1)?.uid!==eagleUid)return[board];
@@ -183,7 +200,7 @@ function dedupeOutcomes(boards,limit=48){
   for(const candidate of boards){const key=boardKey(candidate);if(seen.has(key))continue;seen.add(key);out.push(candidate);if(out.length>=limit)break;}
   return out;
 }
-function afterMoveOutcomes(board,pieceUid,target,hand,owner,depth=0){
+function afterMoveOutcomesImpl(board,pieceUid,target,hand,owner,depth=0){
   if(depth>=3)return[board];
   const found=locate(board,pieceUid);if(!found||found.cell!==target||board[target].at(-1)?.uid!==pieceUid)return[board];
   const animal=found.piece.animal,outcomes=[];
@@ -231,7 +248,8 @@ function afterMoveOutcomes(board,pieceUid,target,hand,owner,depth=0){
   }
   return[board];
 }
-function turnBoardOutcomes(board,option,hand=[],owner='ai'){
+function afterMoveOutcomes(...args){return profileCall('afterMoveOutcomes',()=>afterMoveOutcomesImpl(...args));}
+function turnBoardOutcomesImpl(board,option,hand=[],owner='ai'){
   let base=cloneBoard(board);
   if(option.order==='create-first'){
     put(base,option.create.animal,option.create.cell,owner);
@@ -261,6 +279,7 @@ function turnBoardOutcomes(board,option,hand=[],owner='ai'){
     return settled;
   }
 }
+function turnBoardOutcomes(...args){return profileCall('turnBoardOutcomes',()=>turnBoardOutcomesImpl(...args));}
 function krillCanReduceHand(board,option,hand,outcome){
   if(option.move.animal!=='krill')return false;
   const krillInHand=hand.filter(animal=>animal==='krill').length-(option.order==='create-first'&&option.create.animal==='krill'?1:0);
@@ -286,7 +305,7 @@ function expectedHandAfterTurn(board,option,hand,outcome){
 function newlyTriggeredOrcaCount(before,after){
   return after.flat().reduce((sum,piece)=>sum+(piece.simOrcaGains||0),0);
 }
-function bestResponseScore(board,attacker='human') {
+function bestResponseScoreImpl(board,attacker='human') {
   const replies=generateTurns(board,ANIMAL_IDS,attacker,12);
   if(!replies.length)return 0;
   let best=0;
@@ -299,6 +318,7 @@ function bestResponseScore(board,attacker='human') {
   // Direct next-turn connections rank far above exposed two-animal patterns.
   return best;
 }
+function bestResponseScore(...args){return profileCall('bestResponseScore',()=>bestResponseScoreImpl(...args));}
 function chooseTurnPlan(board,hand,owner) {
   // The survival score below accounts for Orca's possible extra soul and may
   // still choose it when a krill move safely offsets that gain.
@@ -488,4 +508,4 @@ function choosePendingAction(board,hand,pending,botId) {
   return null;
 }
 
-module.exports = { chooseTurnPlan, chooseCreate, chooseMove, choosePendingAction };
+module.exports = { chooseTurnPlan, chooseCreate, chooseMove, choosePendingAction, takeAIProfile };

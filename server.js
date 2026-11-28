@@ -2,7 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
-const { chooseTurnPlan, chooseCreate, chooseMove, choosePendingAction } = require('./ai');
+const { chooseTurnPlan, chooseCreate, chooseMove, choosePendingAction, takeAIProfile } = require('./ai');
 
 const PORT = process.env.PORT || 3000;
 const rooms = new Map();
@@ -588,6 +588,7 @@ function runBotStep(room,bot){
   const isPending=room.pendingEffect?.playerId===bot.id;
   if(!isPending&&room.players[room.turn]?.id!==bot.id)return;
   room.botThinking=true;
+  const aiStepStarted=process.hrtime.bigint();
   try{
     if(isPending){
       const board=aiViewBoard(room);
@@ -652,6 +653,8 @@ function runBotStep(room,bot){
   }catch(error){
     console.error('AI turn failed:',error);
   }finally{
+    const aiStepMs=Number(process.hrtime.bigint()-aiStepStarted)/1e6,profile=takeAIProfile();
+    if(aiStepMs>=150)console.info('[AI PROFILE]',JSON.stringify({bot:bot.name,stepMs:Number(aiStepMs.toFixed(1)),profile}));
     room.botThinking=false;
     scheduleBot(room,520);
   }
