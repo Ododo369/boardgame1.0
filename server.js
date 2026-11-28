@@ -638,7 +638,7 @@ function runBotStep(room,bot){
       room.botPlan={playerId:bot.id,create:plan.create,move:plan.move,order:plan.order};
       const plannedMove=plan.move&&room.board[plan.move.from]?.at(-1)?.animal===plan.move.animal&&adjacentCells(plan.move.from).includes(plan.move.to);
       if(plan.order==='move-first'&&!room.active?.moved){
-        const action=plannedMove?plan.move:chooseMove(aiViewBoard(room),bot.id,bot.hand);
+        const action=plannedMove?plan.move:firstLegalBotMove(room);
         if(action){handle(room,bot,{type:'move',from:action.from,to:action.to});return;}
       }
       if(!plan.create||!bot.hand.includes(plan.create.animal)||!canCreate(room,plan.create.animal,plan.create.cell)){
@@ -651,8 +651,7 @@ function runBotStep(room,bot){
     }
     if(!room.active?.moved){
       let action=room.botPlan?.playerId===bot.id?room.botPlan.move:null;
-      if(!action||!room.board[action.from]?.length||room.board[action.from].at(-1)?.animal!==action.animal||!adjacentCells(action.from).includes(action.to))action=chooseMove(aiViewBoard(room),bot.id,bot.hand);
-      if(!action||!room.board[action.from]?.length||!adjacentCells(action.from).includes(action.to))action=firstLegalBotMove(room);
+      if(!action||!room.board[action.from]?.length||room.board[action.from].at(-1)?.animal!==action.animal||!adjacentCells(action.from).includes(action.to))action=firstLegalBotMove(room);
       room.botPlan=null;
       if(action)handle(room,bot,{type:'move',from:action.from,to:action.to});
       else{
