@@ -582,6 +582,14 @@ function scheduleBot(room,delay=520){
   room.botScheduled=true;
   setTimeout(()=>{room.botScheduled=false;runBotStep(room,bot);},delay);
 }
+function firstLegalBotMove(room){
+  for(let from=0;from<room.board.length;from++){
+    const top=room.board[from].at(-1);if(!top)continue;
+    const to=adjacentCells(from)[0];
+    if(Number.isInteger(to))return{from,to,animal:top.animal};
+  }
+  return null;
+}
 function runBotStep(room,bot){
   if(room.winner||!room.players.includes(bot))return;
   const isPending=room.pendingEffect?.playerId===bot.id;
@@ -598,6 +606,10 @@ function runBotStep(room,bot){
         return;
       }
       let action=choosePendingAction(board,bot.hand,room.pendingEffect,bot.id);
+      if(room.pendingEffect.type==='grasshopper-swap'&&(!action||action.type!=='grasshopperSwap'||!Number.isInteger(action.handIndex)||action.handIndex<0||action.handIndex>=bot.hand.length)){
+        if(bot.hand.length)action={type:'grasshopperSwap',handIndex:0};
+        else{room.pendingEffect=null;resolvePendingEffects(room,bot);broadcast(room);return;}
+      }
       if(!action){
         const pending=room.pendingEffect;
         if(pending.type==='fox-return')action={type:'foxReturn',animals:bot.hand.slice(0,pending.count)};
@@ -640,9 +652,13 @@ function runBotStep(room,bot){
     if(!room.active?.moved){
       let action=room.botPlan?.playerId===bot.id?room.botPlan.move:null;
       if(!action||!room.board[action.from]?.length||room.board[action.from].at(-1)?.animal!==action.animal||!adjacentCells(action.from).includes(action.to))action=chooseMove(aiViewBoard(room),bot.id,bot.hand);
+      if(!action||!room.board[action.from]?.length||!adjacentCells(action.from).includes(action.to))action=firstLegalBotMove(room);
       room.botPlan=null;
       if(action)handle(room,bot,{type:'move',from:action.from,to:action.to});
-      else if(!room.active?.created)handle(room,bot,{type:'skip'});
+      else{
+        note(room,`${bot.name}無法完成剩餘行動，抽取1個靈魂並結束執勤。`);
+        draw(room,bot,1);room.active.moved=true;finishAction(room,bot);broadcast(room);
+      }
     }
   }catch(error){
     console.error('AI turn failed:',error);
