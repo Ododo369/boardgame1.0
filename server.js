@@ -123,6 +123,20 @@ function placeMovedPiece(room, piece, targetCell) {
   if(coveredTop)room.effectSeen.delete(coveredTop.uid);
   room.board[targetCell].push(piece);
 }
+function pushTopBeforeMove(room, from, to) {
+  const target=room.board[to];
+  if(!target||target.length<4)return false;
+  const rowStep=Math.sign(Math.floor(to/3)-Math.floor(from/3));
+  const colStep=Math.sign(to%3-from%3);
+  const nextRow=Math.floor(to/3)+rowStep,nextCol=to%3+colStep;
+  if(nextRow<0||nextRow>2||nextCol<0||nextCol>2)return false;
+  const nextCell=nextRow*3+nextCol,pushed=target.pop();
+  // This only updates the stack and reveal bookkeeping; it queues no animal effects.
+  placeMovedPiece(room,pushed,nextCell);
+  const animal=animals.find(item=>item.id===pushed.animal)?.name||'動物';
+  note(room,`第${to+1}格已有 4 枚以上棋子，將最上方的${animal}推至第${nextCell+1}格。`,'normal',{kind:'effect',cells:[to,nextCell],animal:pushed.animal});
+  return true;
+}
 function resolvePendingEffects(room, actor) {
   while(room.effectQueue.length){
     const task=room.effectQueue.shift();
@@ -355,7 +369,7 @@ function handle(room,p,msg){
     if(!pending||pending.type!=='ghost-move'||pending.playerId!==p.id||!p.ghost||!pending.targets.includes(msg.from)||!Number.isInteger(msg.to)||!adjacentCells(msg.from).includes(msg.to))return;
     const source=room.board[msg.from],piece=source.at(-1);
     if(!piece||piece.animal!==pending.animal||!p.ghostSoul)return;
-    source.pop();placeMovedPiece(room,piece,msg.to);
+    pushTopBeforeMove(room,msg.from,msg.to);source.pop();placeMovedPiece(room,piece,msg.to);
     room.pendingEffect=null;room.active=null;room.effectQueue=[];room.effectSeen=new Set();room.advanceAfterEffects=p.id;
     note(room,`${p.name}以幽靈身分附身並移動${animals.find(a=>a.id===piece.animal)?.name||'動物'}。`,'normal',{kind:'move',from:msg.from,to:msg.to,animal:piece.animal});
     queueReveal(room,msg.from);
@@ -486,7 +500,7 @@ function handle(room,p,msg){
     if(pending.type==='weasel-target'){
       const source=room.board[pending.from],piece=source.at(-1);
       if(!piece||piece.uid!==pending.pieceId||!pending.targets.includes(msg.to))return;
-      source.pop();placeMovedPiece(room,piece,msg.to);room.pendingEffect=null;
+      pushTopBeforeMove(room,pending.from,msg.to);source.pop();placeMovedPiece(room,piece,msg.to);room.pendingEffect=null;
       note(room,`${p.name}觸發黃鼬效果，移動一隻其他動物。`,'normal',{kind:'move',from:pending.from,to:msg.to,animal:piece.animal,effect:true});
       queueReveal(room,pending.from);
       const species=animals.find(a=>a.id===piece.animal);
@@ -496,7 +510,7 @@ function handle(room,p,msg){
     if(pending.type!=='rabbit-move')return;
     const piece=room.board[pending.from].at(-1);
     if(!piece||piece.uid!==pending.pieceId){room.pendingEffect=null;resolvePendingEffects(room,p);broadcast(room);return;}
-    room.board[pending.from].pop();room.board[msg.to].push(piece);room.pendingEffect=null;
+    pushTopBeforeMove(room,pending.from,msg.to);room.board[pending.from].pop();room.board[msg.to].push(piece);room.pendingEffect=null;
     note(room,`${animals.find(a=>a.id===piece.animal).name}揭露後移動到相鄰格。`,'normal',{kind:'move',from:pending.from,to:msg.to,animal:piece.animal,effect:true});
     queueReveal(room,pending.from,true);
     resolvePendingEffects(room,p);broadcast(room);return;
@@ -548,15 +562,16 @@ function handle(room,p,msg){
     }
   }
   if(msg.type==='move' && !room.active?.moved && Number.isInteger(msg.from) && Number.isInteger(msg.to) && msg.from>=0 && msg.from<9 && msg.to>=0 && msg.to<9 && Math.abs(msg.from%3-msg.to%3)+Math.abs(Math.floor(msg.from/3)-Math.floor(msg.to/3))===1 && room.board[msg.from].length){
-    const piece=room.board[msg.from].pop(); const species=animals.find(a=>a.id===piece.animal);
-    if(species.id==='chameleon'||species.level>0){
+    const piece=room.board[msg.from].at(-1),species=animals.find(a=>a.id===piece.animal);
+    if(species&&(species.id==='chameleon'||species.level>0)){
+      pushTopBeforeMove(room,msg.from,msg.to);room.board[msg.from].pop();
       placeMovedPiece(room,piece,msg.to);
       room.active??={created:false,moved:false};room.active.moved=true;
       room.effectQueue=[];room.effectSeen=new Set();
       queueReveal(room,msg.from);
       if(species.trigger==='移動'||species.trigger==='移動後')room.effectQueue.push({type:'after-move',pieceId:piece.uid,target:msg.to});
       note(room,species.id==='eagle'?`${p.name}將老鷹移到相鄰格；移動後可將老鷹放到任意一隻動物上方。`:`${p.name}移動了${species.name}。`,'normal',{kind:'move',from:msg.from,to:msg.to,animal:species.id});resolvePendingEffects(room,p);
-    } else room.board[msg.from].push(piece);
+    }
   }
   if(msg.type==='skip' && !room.active){draw(room,p,1);note(room,`${p.name}無法完成本回合行動，抽取1個靈魂並跳過。`);if(room.effectQueue.length){room.advanceAfterEffects=p.id;resolvePendingEffects(room,p);}else advanceTurn(room,p);}
   broadcast(room);
