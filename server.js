@@ -144,7 +144,11 @@ function resolvePendingEffects(room, actor) {
       const ghost=room.players.find(player=>player.id===task.playerId);
       const targets=room.board.map((stack,cell)=>stack.at(-1)?.animal===task.animal?cell:-1).filter(cell=>cell>=0);
       if(!ghost||!targets.length){
-        if(ghost){ghost.ghostSoul=null;room.bag.push(task.animal);shuffle(room.bag);note(room,`幽靈${ghost.name}找不到可附身的${animals.find(a=>a.id===task.animal)?.name||'動物'}，將公開抽取的棋子放回靈魂庫。`);}
+        if(ghost){
+          ghost.ghostSoul=task.animal;
+          note(room,`幽靈${ghost.name}找不到可附身的${animals.find(a=>a.id===task.animal)?.name||'動物'}，結束值勤並歸還手中所有棋子。`);
+          completeGhostAction(room,ghost);
+        }else{room.bag.push(task.animal);shuffle(room.bag);}
         continue;
       }
       room.pendingEffect={type:'ghost-move',playerId:ghost.id,animal:task.animal,targets};
@@ -241,7 +245,7 @@ function resolvePendingEffects(room, actor) {
 }
 function advanceTurn(room, p) {
   const currentIndex=room.players.findIndex(q=>q.id===p.id);
-  if(p.ghost&&p.ghostActionInProgress){if(p.ghostSoul){room.bag.push(p.ghostSoul);shuffle(room.bag);p.ghostSoul=null;note(room,`${p.name}完成幽靈行動，將公開抽取的棋子放回靈魂庫。`);}p.ghostActionInProgress=false;p.ghostActed=true;}
+  if(p.ghost&&p.ghostActionInProgress)completeGhostAction(room,p);
   const eliminated=!p.ghost&&p.hand.length>=6;
   if(eliminated){
     note(room,`${p.name}回合結束時負責的靈魂達${p.hand.length}個（至少6個），遭上頭解聘並成為幽靈；手中靈魂交還靈魂庫。`);
@@ -257,7 +261,9 @@ function advanceTurn(room, p) {
     const next=room.players[room.turn];
     if(next.ghost){
       room.advanceAfterEffects=next.id;next.ghostActionInProgress=true;
-      draw(room,next,1);next.ghostSoul=next.hand.pop()||null;
+      const handSizeBeforeDraw=next.hand.length;
+      draw(room,next,1);
+      next.ghostSoul=next.hand.length>handSizeBeforeDraw?next.hand.pop()||null:null;
       if(next.ghostSoul){room.effectQueue.push({type:'ghost-start',playerId:next.id,animal:next.ghostSoul});note(room,`${next.name}開始幽靈值勤，公開抽到${animals.find(a=>a.id===next.ghostSoul)?.name||'一枚棋子'}。`,'turn-start');}
       else note(room,`${next.name}開始幽靈值勤，但靈魂庫沒有棋子可抽。`,'turn-start');
     } else {draw(room,next,1);note(room,`${next.name}開始值勤。`,'turn-start');}
@@ -267,7 +273,10 @@ function advanceTurn(room, p) {
 }
 function completeGhostAction(room, player) {
   if(!player?.ghost||!player.ghostActionInProgress)return;
-  if(player.ghostSoul){room.bag.push(player.ghostSoul);shuffle(room.bag);player.ghostSoul=null;note(room,`${player.name}完成幽靈行動，將公開抽取的棋子放回靈魂庫。`);}
+  const returned=[...player.hand];player.hand=[];
+  if(player.ghostSoul)returned.push(player.ghostSoul);
+  if(returned.length){room.bag.push(...returned);shuffle(room.bag);note(room,`${player.name}完成幽靈值勤，將手中 ${returned.length} 枚棋子放回靈魂庫。`);}
+  player.ghostSoul=null;
   player.ghostActionInProgress=false;player.ghostActed=true;
 }
 function finishAction(room, p) {
@@ -320,16 +329,21 @@ function processConnectionRewards(room, actor) {
 }
 function awardConnectionRewards(room, actor, chainCount, hasConnection) {
   if(!hasConnection)return;
-  if(actor.ghost){
-    room.players.forEach(player=>{if(player!==actor)draw(room,player,1);});
-    note(room,`${actor.name}以幽靈身分完成連線，其餘員工各抽取 1 枚棋子。`,'connection');
-    return;
-  }
   if(!chainCount)return;
-  const actorIndex=room.players.findIndex(player=>player.id===actor.id),count=room.players.length;
+  const employees=room.players.filter(player=>!player.ghost),count=employees.length;
+  if(!count)return;
+  let startIndex=employees.findIndex(player=>player.id===actor.id);
+  if(startIndex<0){
+    const actorIndex=room.players.findIndex(player=>player.id===actor.id);
+    for(let offset=1;offset<=room.players.length;offset++){
+      const previous=room.players[(actorIndex-offset+room.players.length)%room.players.length];
+      const employeeIndex=employees.findIndex(player=>player.id===previous.id);
+      if(employeeIndex>=0){startIndex=(employeeIndex+1)%count;break;}
+    }
+  }
   room.connectionRewardQueue=[];
   for(let index=1;index<=chainCount;index++){
-    const recipient=room.players[((actorIndex-index)%count+count)%count];
+    const recipient=employees[((startIndex-index)%count+count)%count];
     room.connectionRewardQueue.push({kind:recipient.id===actor.id?'return':'draw',playerId:recipient.id});
   }
   processConnectionRewards(room,actor);
