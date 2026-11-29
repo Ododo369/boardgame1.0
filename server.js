@@ -81,7 +81,7 @@ function start(room) {
   if(!room.selectedChains){room.selectedChains=shuffle(Object.keys(chainNames).map(Number)).slice(0,3);}
   const animalTiles=animals.filter(a=>room.selectedChains.includes(a.chain)).flatMap(a=>Array(countsByLevel[a.level]).fill(a.id));
   room.started=true;room.effectTriggeredThisTurn=new Set();room.bag=shuffle([...animalTiles,'chameleon','chameleon','chameleon']);
-  room.players.forEach(p=>drawOpeningHand(room,p)); room.turn=Math.floor(Math.random()*room.players.length); room.active=null; draw(room,room.players[room.turn]); note(room,`試煉開始！每位實習生起始至少有一枚一級靈魂。${room.players[room.turn].name}開始回合。`);
+  room.players.forEach(p=>drawOpeningHand(room,p)); room.turn=Math.floor(Math.random()*room.players.length); room.active=null; draw(room,room.players[room.turn]); note(room,`考核開始！每位實習生起始至少有一枚一級靈魂。${room.players[room.turn].name}開始回合。`);
 }
 function pieceLevel(piece) {
   return piece.level ?? animals.find(x=>x.id===piece.animal)?.level ?? 0;
@@ -258,14 +258,15 @@ function advanceTurn(room, p) {
     room.bag.push(...p.hand);p.hand=[];p.ghost=true;p.ghostSoul=null;p.ghostActed=false;shuffle(room.bag);
   }
   const activePlayers=room.players.filter(player=>!player.ghost);
-  if(activePlayers.length===1&&room.players.filter(player=>player.ghost).every(player=>player.ghostActed)){room.winner=activePlayers[0].name;note(room,`${room.winner}通過試煉，成為正職員工！`);return;}
-  if(activePlayers.length===0){room.winner='無人留任';note(room,'所有實習生都已成為遊魂，無人通過試煉。');return;}
+  if(activePlayers.length===1&&room.players.filter(player=>player.ghost).every(player=>player.ghostActed)){room.winner=activePlayers[0].name;note(room,`${room.winner}通過考核，成為正職員工！`);return;}
+  if(activePlayers.length===0){room.winner='無人留任';note(room,'所有實習生都已成為遊魂，無人通過考核。');return;}
   if(room.players.length){
     room.turn=(currentIndex+1)%room.players.length;
     room.effectTriggeredThisTurn=new Set();
     const next=room.players[room.turn];
     if(next.ghost){
       room.advanceAfterEffects=next.id;next.ghostActionInProgress=true;
+      next.ghostConnectionSuccess=false;
       const handSizeBeforeDraw=next.hand.length;
       draw(room,next,1);
       next.ghostSoul=next.hand.length>handSizeBeforeDraw?next.hand.pop()||null:null;
@@ -278,6 +279,17 @@ function advanceTurn(room, p) {
 }
 function completeGhostAction(room, player) {
   if(!player?.ghost||!player.ghostActionInProgress)return;
+  if(player.ghostConnectionSuccess){
+    if(player.ghostSoul)player.hand.push(player.ghostSoul);
+    player.ghostSoul=null;
+    player.ghost=false;
+    player.ghostActionInProgress=false;
+    player.ghostActed=true;
+    player.ghostConnectionSuccess=false;
+    if(player.hand.length<5)draw(room,player,5-player.hand.length);
+    note(room,`${player.name}完成連線，恢復實習生身分，補充靈魂至手中 5 枚。`,'connection');
+    return;
+  }
   const returned=[...player.hand];player.hand=[];
   if(player.ghostSoul)returned.push(player.ghostSoul);
   if(returned.length){room.bag.push(...returned);shuffle(room.bag);note(room,`${player.name}完成遊魂回合，將手中 ${returned.length} 枚靈魂放回靈魂庫。`);}
@@ -287,8 +299,12 @@ function completeGhostAction(room, player) {
 function finishAction(room, p) {
   if(room.advanceAfterEffects){
     if(!room.pendingEffect&&!room.effectQueue.length){
-      const actor=room.players.find(player=>player.id===room.advanceAfterEffects)||p;room.advanceAfterEffects=null;completeGhostAction(room,actor);
-      resolveLines(room,actor);
+      const actor=room.players.find(player=>player.id===room.advanceAfterEffects)||p;room.advanceAfterEffects=null;
+      if(actor.ghost&&actor.ghostActionInProgress)resolveLines(room,actor);
+      if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=actor.id;if(!room.pendingEffect)resolvePendingEffects(room,actor);return;}
+      completeGhostAction(room,actor);
+      if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=actor.id;if(!room.pendingEffect)resolvePendingEffects(room,actor);return;}
+      if(!actor.ghost)resolveLines(room,actor);
       if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=actor.id;if(!room.pendingEffect)resolvePendingEffects(room,actor);return;}
       advanceTurn(room,actor);
     }
@@ -376,6 +392,7 @@ function resolveLines(room, actor, chainCount=0, hasConnection=false) {
       return;
     }
     clearConnectionLines(room,found);
+    if(actor.ghost&&actor.ghostActionInProgress)actor.ghostConnectionSuccess=true;
     for(const line of found){if(line.kind==='chameleon')passHandsToNextPlayers(room);else chainCount++;}
     hasConnection=true;
   }
@@ -402,8 +419,10 @@ function handle(room,p,msg){
     clearConnectionLines(room,[line]);
     let chainCount=pending.chainCount||0;
     if(line.kind==='chameleon')passHandsToNextPlayers(room);else chainCount++;
+    if(p.ghost&&p.ghostActionInProgress)p.ghostConnectionSuccess=true;
     resolveLines(room,p,chainCount,true);
     if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=p.id;if(!room.pendingEffect)resolvePendingEffects(room,p);}
+    else if(p.ghost&&p.ghostActionInProgress){room.advanceAfterEffects=p.id;finishAction(room,p);}
     else {room.advanceAfterEffects=null;advanceTurn(room,p);}
     broadcast(room);return;
   }
@@ -689,7 +708,7 @@ wss.on('connection',socket=>{let player=null,room=null;socket.on('message',raw=>
     if(r.started||r.players.length>=4){socket.send(JSON.stringify({type:'error',message:'房間已開始或人數已滿。'}));return;}
     const seat=Array.from({length:4},(_,index)=>index).find(index=>!r.players.some(existing=>existing.seat===index));
     player={id:Math.random().toString(36).slice(2),name,seat,color:colors[seat],hand:[],connected:true,socket,isBot:false};room=r;r.players.push(player);r.players.sort((a,b)=>a.seat-b.seat);if(!r.hostId)r.hostId=player.id;
-    note(r,`${name}加入轉生局試煉。`);socket.send(JSON.stringify({type:'joined',id:player.id}));
+    note(r,`${name}加入轉生局考核。`);socket.send(JSON.stringify({type:'joined',id:player.id}));
     broadcast(r);return;
   }
   if(m.type==='addBot'){
@@ -697,7 +716,7 @@ wss.on('connection',socket=>{let player=null,room=null;socket.on('message',raw=>
     const seat=Number(m.seat);
     if(room.started||room.players.length>=4||!Number.isInteger(seat)||seat<0||seat>3||room.players.some(existing=>existing.seat===seat)){socket.send(JSON.stringify({type:'error',message:'這個位置目前無法加入 AI。'}));return;}
     const bot={id:`bot-${room.code}-${seat}-${Math.random().toString(36).slice(2,6)}`,name:`AI 實習生 ${seat+1}`,seat,color:colors[seat],hand:[],connected:true,socket:null,isBot:true};
-    room.players.push(bot);room.players.sort((a,b)=>a.seat-b.seat);note(room,`${bot.name}加入轉生局試煉。`);broadcast(room);return;
+    room.players.push(bot);room.players.sort((a,b)=>a.seat-b.seat);note(room,`${bot.name}加入轉生局考核。`);broadcast(room);return;
   }
   if(room&&player)handle(room,player,m);
  });socket.on('close',()=>{if(room&&player){player.connected=false;note(room,`${player.name}暫時離開房間。`);broadcast(room);}});});
