@@ -339,12 +339,12 @@ function processConnectionRewards(room, actor) {
     if(!recipient)continue;
     if(reward.kind==='draw'){
       draw(room,recipient,1);
-      note(room,`${recipient.name}因連線獎勵抽取 1 枚棋子。`,'connection');
+      note(room,`${recipient.name}因加班抽取 1 枚棋子。`,'connection');
     } else if(recipient.hand.length){
       room.pendingEffect={type:'combo-return',playerId:recipient.id};
-      note(room,`${recipient.name}因連線輪到自己，請選擇手中 1 枚棋子放回靈魂庫。`,'connection');
+      note(room,`${recipient.name}因超額完成，請選擇手中 1 枚棋子放回靈魂庫。`,'connection');
       return;
-    } else note(room,`${recipient.name}因連線輪到自己，但手中沒有棋子可放回靈魂庫。`,'connection');
+    } else note(room,`${recipient.name}因超額完成，但手中沒有棋子可放回靈魂庫。`,'connection');
   }
   room.connectionRewardQueue=null;
 }
@@ -430,7 +430,7 @@ function handle(room,p,msg){
     const pending=room.pendingEffect;
     if(!pending||pending.type!=='combo-return'||pending.playerId!==p.id||!Number.isInteger(msg.handIndex)||msg.handIndex<0||msg.handIndex>=p.hand.length)return;
     const [returned]=p.hand.splice(msg.handIndex,1);room.bag.push(returned);shuffle(room.bag);room.pendingEffect=null;
-    note(room,`${p.name}將 1 枚棋子放回靈魂庫，作為連線獎勵。`,'connection');
+    note(room,`${p.name}因超額完成，將 1 枚棋子放回靈魂庫。`,'connection');
     processConnectionRewards(room,p);
     if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=p.id;if(!room.pendingEffect)resolvePendingEffects(room,p);}
     else {room.connectionRewardQueue=null;room.advanceAfterEffects=null;advanceTurn(room,p);}
