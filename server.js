@@ -58,21 +58,35 @@ function publicState(room, viewerId) {
 }
 function note(room, text, type='normal', action=null) { room.log.push({text,type,action,snapshot:snapshotBoard(room)}); }
 function draw(room, player, n=1) {
-  if(n>0&&room.bag.length<n){
+  let remaining=n;
+  while(remaining>0){
+    while(remaining>0&&room.bag.length){player.hand.push(room.bag.pop());remaining--;}
+    if(!remaining)break;
     let returned=0;const candidates=[];
-    while(room.bag.length<n){
-      let cell=-1,tallest=3;
-      for(let i=0;i<room.board.length;i++)if(room.board[i].length>tallest){cell=i;tallest=room.board[i].length;}
-      if(cell<0)break;
-      const stack=room.board[cell];
-      while(stack.length>3){room.bag.push(stack.pop().animal);returned++;}
-      const exposed=stack.at(-1);
-      if(exposed&&animals.find(a=>a.id===exposed.animal)?.trigger==='揭露')candidates.push({cell,pieceId:exposed.uid});
+    while(room.bag.length<remaining){
+      const tallest=Math.max(0,...room.board.map(stack=>stack.length));
+      if(!tallest)break;
+      const tiedCells=room.board.map((stack,cell)=>stack.length===tallest?cell:-1).filter(cell=>cell>=0);
+      if(tallest>3){
+        for(const cell of tiedCells){
+          const stack=room.board[cell];
+          while(stack.length>3){room.bag.push(stack.pop().animal);returned++;}
+          const exposed=stack.at(-1);
+          if(exposed&&animals.find(a=>a.id===exposed.animal)?.trigger==='揭露')candidates.push({cell,pieceId:exposed.uid});
+        }
+      }else{
+        const occupiedCells=room.board.map((stack,cell)=>stack.length?cell:-1).filter(cell=>cell>=0);
+        for(const cell of occupiedCells){
+          const stack=room.board[cell];room.bag.push(stack.pop().animal);returned++;
+          const exposed=stack.at(-1);
+          if(exposed&&animals.find(a=>a.id===exposed.animal)?.trigger==='揭露')candidates.push({cell,pieceId:exposed.uid});
+        }
+      }
     }
     if(candidates.length)room.effectQueue.unshift({type:'reveal-group',candidates});
-    if(returned){shuffle(room.bag);note(room,`靈魂庫不足以分派${n}個靈魂，已從堆疊最高的棲息格徵收最上方靈魂；每格保留 3 枚後再洗勻。`);}
+    if(returned){shuffle(room.bag);note(room,`靈魂庫已歸零且本次抽取尚未完成，已依堆疊高度徵收最上方靈魂並重新洗勻。`);}
+    if(!returned)break;
   }
-  for(let i=0;i<n&&room.bag.length;i++)player.hand.push(room.bag.pop());
 }
 function drawOpeningHand(room, player) {
   const levelOne = room.bag.map((id,i)=>animals.find(a=>a.id===id)?.level===1?i:-1).filter(i=>i>=0);
@@ -155,8 +169,10 @@ function resolvePendingEffects(room, actor) {
         return;
       }
       if(exposed.animal==='fox'){
-        const count=Math.min(2,room.bag.length);
-        if(count){draw(room,actor,count);room.pendingEffect={type:'fox-return',playerId:actor.id,pieceId:exposed.uid,count};note(room,'赤狐觸發揭露效果，抽取靈魂並選擇交回靈魂庫。','normal',{kind:'effect',cells:[task.cell],animal:'fox'});return;}
+        const handSize=actor.hand.length;
+        draw(room,actor,2);
+        const count=actor.hand.length-handSize;
+        if(count){room.pendingEffect={type:'fox-return',playerId:actor.id,pieceId:exposed.uid,count};note(room,`赤狐觸發揭露效果，抽取 ${count} 枚靈魂並選擇交回靈魂庫。`,'normal',{kind:'effect',cells:[task.cell],animal:'fox'});return;}
       }
       if(exposed.animal==='seal'){
         const handSize=actor.hand.length;
