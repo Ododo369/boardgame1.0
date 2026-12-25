@@ -9,6 +9,8 @@ const REVEAL_EFFECTS=new Set(['rabbit','fox','python','seal','orca','treefrog'])
 const AFTER_MOVE_EFFECTS=new Set(['mole','weasel','krill','eagle','grasshopper','crocodile']);
 const LINES = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
 const profileStats=Object.create(null);
+const ORCA_HAND_INCREASE_PENALTY=1_100_000_000;
+const hasActiveChain=(chains,chain)=>Array.isArray(chains)&&chains.includes(chain);
 function profileCall(name,fn){
   const started=process.hrtime.bigint();
   try{return fn();}
@@ -307,12 +309,16 @@ function expectedHandAfterTurn(board,option,hand,outcome){
 function newlyTriggeredOrcaCount(before,after){
   return after.flat().reduce((sum,piece)=>sum+(piece.simOrcaGains||0),0);
 }
-function bestResponseScoreImpl(board,attacker='human') {
-  const replies=generateTurns(board,ANIMAL_IDS,attacker,12);
+function availableAnimals(activeChains){
+  if(!Array.isArray(activeChains)||activeChains.length===0)return ANIMAL_IDS;
+  return ANIMAL_IDS.filter(animal=>animal==='chameleon'||activeChains.includes(SPECIES[animal].chain));
+}
+function bestResponseScoreImpl(board,attacker='human',activeChains=null) {
+  const allowed=availableAnimals(activeChains),replies=generateTurns(board,allowed,attacker,12);
   if(!replies.length)return 0;
   let best=0;
   for(const reply of replies){
-    for(const outcome of turnBoardOutcomes(board,reply,ANIMAL_IDS,attacker)){
+    for(const outcome of turnBoardOutcomes(board,reply,allowed,attacker)){
       if(completedLines(outcome).length)return 10000;
       best=Math.max(best,defenseRisk(outcome,attacker)+positionScore(outcome,attacker));
     }
@@ -321,23 +327,39 @@ function bestResponseScoreImpl(board,attacker='human') {
   return best;
 }
 function bestResponseScore(...args){return profileCall('bestResponseScore',()=>bestResponseScoreImpl(...args));}
-function selectDeepCandidate(candidates,owner,maxStates=4,threatWeight=10000){
+function selectDeepCandidate(candidates,owner,maxStates=4,threatWeight=10000,activeChains=null){
   if(!candidates.length)return null;
+  const avoidOrcaHandIncrease=hasActiveChain(activeChains,2);
   candidates.sort((a,b)=>b.baseScore-a.baseScore);
   const selected=[],keys=new Set();
   for(const candidate of candidates){
     if(!keys.has(candidate.replyKey)&&keys.size>=maxStates)continue;
     selected.push(candidate);keys.add(candidate.replyKey);
   }
+  // Keep up to two non-Orca choices in the response comparison even when an
+  // Orca line scores highly. This checks whether avoiding Orca exposes the next
+  // player to a winning reply before applying the hand-increase penalty.
+  if(avoidOrcaHandIncrease){
+    for(const alternative of candidates.filter(candidate=>!candidate.orcaGain)){
+      if(selected.filter(candidate=>!candidate.orcaGain).length>=2)break;
+      if(keys.has(alternative.replyKey))continue;
+      const replaceIndex=selected.findLastIndex(candidate=>candidate.orcaGain);
+      if(replaceIndex<0)break;
+      const [removed]=selected.splice(replaceIndex,1);keys.delete(removed.replyKey);
+      selected.push(alternative);keys.add(alternative.replyKey);
+    }
+  }
   const responseCache=new Map();let best=null,bestScore=-Infinity;
+  for(const candidate of selected)if(!responseCache.has(candidate.replyKey))responseCache.set(candidate.replyKey,bestResponseScore(candidate.after,'opponent',activeChains));
+  const hasSafeAlternative=avoidOrcaHandIncrease&&selected.some(candidate=>!candidate.orcaGain&&responseCache.get(candidate.replyKey)<10000);
   for(const candidate of selected){
-    if(!responseCache.has(candidate.replyKey))responseCache.set(candidate.replyKey,bestResponseScore(candidate.after,'opponent'));
-    const score=candidate.baseScore-responseCache.get(candidate.replyKey)*threatWeight;
+    const orcaPenalty=candidate.orcaGain&&hasSafeAlternative?ORCA_HAND_INCREASE_PENALTY:0;
+    const score=candidate.baseScore-responseCache.get(candidate.replyKey)*threatWeight-orcaPenalty;
     if(score>bestScore){bestScore=score;best=candidate;}
   }
   return best?{candidate:best,score:bestScore}:null;
 }
-function chooseTurnPlan(board,hand,owner) {
+function chooseTurnPlan(board,hand,owner,activeChains=[]) {
   // The survival score below accounts for Orca's possible extra soul and may
   // still choose it when a krill move safely offsets that gain.
   const available=hand;
@@ -357,13 +379,13 @@ function chooseTurnPlan(board,hand,owner) {
       // spend a krill from hand on an empty cell.
       const survival=finalHand<6?0:-1e12-(finalHand-5)*1e9;
       const baseScore=survival+wins*1000000000-defenseRisk(outcome,owner)*500+positionScore(outcome,owner)*10+positionScore(after,owner);
-      candidates.push({option,outcome,after,baseScore,replyKey:boardKey(after)});
+      candidates.push({option,outcome,after,baseScore,replyKey:boardKey(after),orcaGain:newlyTriggeredOrcaCount(board,outcome)>0});
     }
   }
-  const selected=selectDeepCandidate(candidates,owner);
+  const selected=selectDeepCandidate(candidates,owner,4,10000,activeChains);
   return selected?{create:selected.candidate.option.create,move:selected.candidate.option.move,order:selected.candidate.option.order,score:selected.score}:null;
 }
-function chooseCreate(board,hand,owner) {
+function chooseCreate(board,hand,owner,activeChains=[]) {
   const candidates=[];
   const available=hand;
   for(const animal of [...new Set(available)]){
@@ -374,13 +396,13 @@ function chooseCreate(board,hand,owner) {
         const wins=completedLines(outcome).length?1:0,after=cloneBoard(outcome);clearLines(after);
         const finalHand=hand.length-1+newlyTriggeredOrcaCount(board,outcome),survival=finalHand<6?0:-1e12-(finalHand-5)*1e9;
         const baseScore=survival+wins*1000000000-defenseRisk(outcome,owner)*500+positionScore(outcome,owner)*10+positionScore(after,owner);
-        candidates.push({after,baseScore,replyKey:boardKey(after),action:{animal,cell}});
+        candidates.push({after,baseScore,replyKey:boardKey(after),action:{animal,cell},orcaGain:newlyTriggeredOrcaCount(board,outcome)>0});
       }
     }
   }
-  return selectDeepCandidate(candidates,owner)?.candidate.action||null;
+  return selectDeepCandidate(candidates,owner,4,10000,activeChains)?.candidate.action||null;
 }
-function chooseMove(board,owner,hand=[]) {
+function chooseMove(board,owner,hand=[],activeChains=[]) {
   const candidates=[];
   for(const action of moves(board)){
     const next=cloneBoard(board);move(next,action);const movedPiece=next[action.to].at(-1);
@@ -392,10 +414,10 @@ function chooseMove(board,owner,hand=[]) {
       const wins=completedLines(outcome).length?1:0,cleared=cloneBoard(outcome);clearLines(cleared);
       const finalHand=hand.length+newlyTriggeredOrcaCount(board,outcome),survival=finalHand<6?0:-1e12-(finalHand-5)*1e9;
       const baseScore=survival+wins*1000000000-defenseRisk(outcome,owner)*500+positionScore(outcome,owner)*10;
-      candidates.push({after:cleared,baseScore,replyKey:boardKey(cleared),action});
+      candidates.push({after:cleared,baseScore,replyKey:boardKey(cleared),action,orcaGain:newlyTriggeredOrcaCount(board,outcome)>0});
     }
   }
-  return selectDeepCandidate(candidates,owner)?.candidate.action||null;
+  return selectDeepCandidate(candidates,owner,4,10000,activeChains)?.candidate.action||null;
 }
 function locate(board,uid) {
   for(let cell=0;cell<board.length;cell++){const index=board[cell].findIndex(piece=>piece.uid===uid);if(index>=0)return{cell,index,piece:board[cell][index]};}
@@ -405,7 +427,7 @@ function strategicValue(board,owner='ai') {
   const wins=completedLines(board).length?1:0,cleared=cloneBoard(board);clearLines(cleared);
   return wins*1000000000-bestResponseScore(cleared,'opponent')*10000-defenseRisk(board,owner)*500+positionScore(board,owner)*10;
 }
-function chooseTarget(board,targets,simulate,owner='ai') {
+function chooseTarget(board,targets,simulate,owner='ai',activeChains=null) {
   const candidates=[];
   for(const to of targets){
     const next=cloneBoard(board);if(!simulate(next,to))continue;
@@ -413,7 +435,7 @@ function chooseTarget(board,targets,simulate,owner='ai') {
     const baseScore=wins*1000000000-defenseRisk(next,owner)*500+positionScore(next,owner)*10+positionScore(after,owner);
     candidates.push({after,baseScore,replyKey:boardKey(after),target:to});
   }
-  return selectDeepCandidate(candidates,owner,3)?.candidate.target??null;
+  return selectDeepCandidate(candidates,owner,3,10000,activeChains)?.candidate.target??null;
 }
 function cardValue(animal,board,hand) {
   const species=SPECIES[animal];if(!species)return -10;
@@ -424,7 +446,7 @@ function cardValue(animal,board,hand) {
   if(available===0)value-=1.1;
   return value;
 }
-function choosePendingAction(board,hand,pending,botId) {
+function choosePendingAction(board,hand,pending,botId,activeChains=[]) {
   if(pending.type==='line-choice'){
     // Resolve a winning line first when possible; otherwise remove the line
     // that best improves the board after its top pieces are cleared.
@@ -435,7 +457,7 @@ function choosePendingAction(board,hand,pending,botId) {
       const baseScore=wins*1000000000-defenseRisk(next,botId)*500+positionScore(next,botId)*10;
       candidates.push({after,baseScore,replyKey:boardKey(after),lineIndex});
     }
-    const best=selectDeepCandidate(candidates,botId,3)?.candidate;
+    const best=selectDeepCandidate(candidates,botId,3,10000,activeChains)?.candidate;
     return best?{type:'lineChoice',lineIndex:best.lineIndex}:null;
   }
   if(pending.type==='fox-return'){
@@ -444,7 +466,13 @@ function choosePendingAction(board,hand,pending,botId) {
   }
   if(pending.type==='seal-select'){
     const seal=locate(board,pending.pieceId);if(!seal)return{type:'sealChoose',handIndex:0};
-    const scored=hand.map((animal,handIndex)=>({animal,handIndex,value:cardValue(animal,board,hand)})).sort((a,b)=>a.value-b.value);
+    // Seal places the chosen soul below itself without revealing it. In a C
+    // game, privately storing Orca avoids its hand-gain trigger now and leaves
+    // a hidden reveal trap if another player later moves the Seal.
+    const orcaIndex=hasActiveChain(activeChains,2)?hand.indexOf('orca'):-1;
+    if(orcaIndex>=0)return{type:'sealChoose',handIndex:orcaIndex};
+    const options=hand.map((animal,handIndex)=>({animal,handIndex,value:cardValue(animal,board,hand)}));
+    const scored=options.sort((a,b)=>a.value-b.value);
     return{type:'sealChoose',handIndex:scored[0]?.handIndex??0};
   }
   if(pending.type==='reveal-choice'){
@@ -468,7 +496,7 @@ function choosePendingAction(board,hand,pending,botId) {
       const baseScore=wins*1000000000-defenseRisk(next,botId)*500+positionScore(next,botId)*10-cardValue(animal,board,hand)*0.12;
       candidates.push({after,baseScore,replyKey:boardKey(after),handIndex});
     });
-    return{type:'grasshopperSwap',handIndex:selectDeepCandidate(candidates,botId,3)?.candidate.handIndex??0};
+    return{type:'grasshopperSwap',handIndex:selectDeepCandidate(candidates,botId,3,10000,activeChains)?.candidate.handIndex??0};
   }
   if(pending.type==='treefrog-swap'){
     const frog=locate(board,pending.pieceId);if(!frog)return null;
@@ -479,7 +507,7 @@ function choosePendingAction(board,hand,pending,botId) {
       const baseScore=wins*1000000000-defenseRisk(next,botId)*500+positionScore(next,botId)*10;
       candidates.push({after,baseScore,replyKey:boardKey(after),target:to});
     }
-    const best=selectDeepCandidate(candidates,botId,3)?.candidate;
+    const best=selectDeepCandidate(candidates,botId,3,10000,activeChains)?.candidate;
     return best?{type:'effectMove',to:best.target}:null;
   }
   if(pending.type==='crocodile-line'){
@@ -491,7 +519,7 @@ function choosePendingAction(board,hand,pending,botId) {
       const baseScore=wins*1000000000-defenseRisk(next,botId)*500+positionScore(next,botId)*10;
       candidates.push({after,baseScore,replyKey:boardKey(after),lineIndex});
     }
-    const best=selectDeepCandidate(candidates,botId,3)?.candidate;
+    const best=selectDeepCandidate(candidates,botId,3,10000,activeChains)?.candidate;
     return best?{type:'crocodileLine',lineIndex:best.lineIndex}:null;
   }
   let targets=pending.targets||[];
@@ -505,18 +533,18 @@ function choosePendingAction(board,hand,pending,botId) {
         candidates.push({after,baseScore,replyKey:boardKey(after),from});
       }
     }
-    const best=selectDeepCandidate(candidates,botId,3)?.candidate;
+    const best=selectDeepCandidate(candidates,botId,3,10000,activeChains)?.candidate;
     return best?{type:'effectMove',to:best.from}:null;
   }
   if(pending.type==='rabbit-move'||pending.type==='weasel-target'){
     const from=pending.from,piece=board[from]?.at(-1);if(!piece)return null;
-    const to=chooseTarget(board,targets,(next,dest)=>{move(next,{from,to:dest});return true;},botId);
+    const to=chooseTarget(board,targets,(next,dest)=>{move(next,{from,to:dest});return true;},botId,activeChains);
     return to===null?null:{type:'effectMove',to};
   }
   if(pending.type==='krill-place'){
     const remainingHand=hand.slice(),krillIndex=remainingHand.indexOf('krill');if(krillIndex>=0)remainingHand.splice(krillIndex,1);
     const safeTargets=targets.filter(dest=>{const next=cloneBoard(board);put(next,'krill',dest,botId,'effect');return remainingHand.some(animal=>next.some((_,cell)=>canCreate(next,animal,cell)));});
-    const to=chooseTarget(board,safeTargets.length?safeTargets:targets,(next,dest)=>{put(next,'krill',dest,botId,'effect');return true;},botId);
+    const to=chooseTarget(board,safeTargets.length?safeTargets:targets,(next,dest)=>{put(next,'krill',dest,botId,'effect');return true;},botId,activeChains);
     return to===null?null:{type:'effectMove',to};
   }
   if(pending.type==='eagle-flight'){
@@ -524,16 +552,16 @@ function choosePendingAction(board,hand,pending,botId) {
     const to=chooseTarget(board,targets,(next,dest)=>{
       const bird=locate(next,pending.pieceId);if(!bird||!next[dest]?.length||next[dest].at(-1).uid===pending.pieceId)return false;
       const [piece]=next[bird.cell].splice(bird.index,1);next[dest].push(piece);return true;
-    },botId);
+    },botId,activeChains);
     return to===null?null:{type:'effectMove',to};
   }
   if(pending.type==='orca-take'){
-    const to=chooseTarget(board,targets,(next,dest)=>{if(!next[dest]?.length)return false;next[dest].pop();return true;},botId);
+    const to=chooseTarget(board,targets,(next,dest)=>{if(!next[dest]?.length)return false;next[dest].pop();return true;},botId,activeChains);
     return to===null?null:{type:'effectMove',to};
   }
   if(pending.type==='python-collect'){
     const python=locate(board,pending.pieceId);if(!python)return null;
-    const to=chooseTarget(board,targets,(next,source)=>{if(!next[source]?.length)return false;const [piece]=next[source].splice(-1);const current=locate(next,pending.pieceId);if(!current)return false;next[current.cell].splice(current.index,0,piece);return true;},botId);
+    const to=chooseTarget(board,targets,(next,source)=>{if(!next[source]?.length)return false;const [piece]=next[source].splice(-1);const current=locate(next,pending.pieceId);if(!current)return false;next[current.cell].splice(current.index,0,piece);return true;},botId,activeChains);
     return to===null?null:{type:'effectMove',to};
   }
   return null;
