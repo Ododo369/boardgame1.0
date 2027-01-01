@@ -279,7 +279,7 @@ function advanceTurn(room, p) {
       else note(room,`${next.name}開始遊魂回合，但靈魂庫沒有棋子可抽。`,'turn-start');
     } else {draw(room,next,1);note(room,`${next.name}開始回合。`,'turn-start');}
     if(room.effectQueue.length)resolvePendingEffects(room,next);
-    else if(next.ghost&&!next.ghostSoul){room.advanceAfterEffects=null;resolveLines(room,next);advanceTurn(room,next);}
+    else if(next.ghost&&!next.ghostSoul){room.advanceAfterEffects=null;resolveLines(room,next);}
   }
 }
 function completeGhostAction(room, player) {
@@ -302,24 +302,22 @@ function completeGhostAction(room, player) {
   player.ghostActionInProgress=false;player.ghostActed=true;
 }
 function finishAction(room, p) {
+  if(room.connectionResolution?.actorId===p.id&&room.connectionResolution.awaitingMove){
+    if(room.pendingEffect||room.effectQueue.length)return;
+    room.connectionResolution.awaitingMove=false;
+    continueConnectionResolution(room,p);
+    return;
+  }
   if(room.advanceAfterEffects){
     if(!room.pendingEffect&&!room.effectQueue.length){
       const actor=room.players.find(player=>player.id===room.advanceAfterEffects)||p;room.advanceAfterEffects=null;
-      if(actor.ghost&&actor.ghostActionInProgress)resolveLines(room,actor);
-      if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=actor.id;if(!room.pendingEffect)resolvePendingEffects(room,actor);return;}
-      completeGhostAction(room,actor);
-      if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=actor.id;if(!room.pendingEffect)resolvePendingEffects(room,actor);return;}
-      if(!actor.ghost)resolveLines(room,actor);
-      if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=actor.id;if(!room.pendingEffect)resolvePendingEffects(room,actor);return;}
-      advanceTurn(room,actor);
+      resolveLines(room,actor);
     }
     return;
   }
   if(room.active?.created && room.active?.moved){
     room.active=null;room.botPlan=null;
     resolveLines(room,p);
-    if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=p.id;if(!room.pendingEffect)resolvePendingEffects(room,p);return;}
-    advanceTurn(room,p);
   }
 }
 function clearConnectionLines(room, lines) {
@@ -353,11 +351,15 @@ function processConnectionRewards(room, actor) {
   }
   room.connectionRewardQueue=null;
 }
-function awardConnectionRewards(room, actor, chainCount, hasConnection) {
-  if(!hasConnection)return;
-  if(!chainCount)return;
+function awardConnectionRewards(room, actor, lineCount) {
+  if(!lineCount)return;
   const employees=room.players.filter(player=>!player.ghost),count=employees.length;
   if(!count)return;
+  if(actor.ghost){
+    room.connectionRewardQueue=employees.map(player=>({kind:'draw',playerId:player.id}));
+    processConnectionRewards(room,actor);
+    return;
+  }
   let startIndex=employees.findIndex(player=>player.id===actor.id);
   if(startIndex<0){
     const actorIndex=room.players.findIndex(player=>player.id===actor.id);
@@ -368,40 +370,75 @@ function awardConnectionRewards(room, actor, chainCount, hasConnection) {
     }
   }
   room.connectionRewardQueue=[];
-  for(let index=1;index<=chainCount;index++){
+  if(lineCount>=count){
+    for(const recipient of employees)if(recipient.id!==actor.id)room.connectionRewardQueue.push({kind:'draw',playerId:recipient.id});
+    room.connectionRewardQueue.push({kind:'return',playerId:actor.id});
+  }else for(let index=1;index<=lineCount;index++){
     const recipient=employees[((startIndex-index)%count+count)%count];
-    room.connectionRewardQueue.push({kind:recipient.id===actor.id?'return':'draw',playerId:recipient.id});
+    room.connectionRewardQueue.push({kind:'draw',playerId:recipient.id});
   }
   processConnectionRewards(room,actor);
 }
-function resolveLines(room, actor, chainCount=0, hasConnection=false) {
-  const lines=boardLines;
-  while(true){
-    const found=[];
-    for(const cells of lines){
-      const tops=cells.map(c=>room.board[c].at(-1));if(!tops.every(Boolean))continue;
-      const isChameleonLine=tops.every(t=>t.animal==='chameleon');let chain=-1;
-      if(!isChameleonLine){
-        const species=tops.map(t=>animals.find(a=>a.id===t.animal));
-        if(species.some(a=>!a||a.chain>=4)||!species.every(a=>a.chain===species[0].chain))continue;
-        if(species.map(a=>a.level).sort((a,b)=>a-b).join(',')!=='1,2,3')continue;
-        chain=species[0].chain;
-      }
-      found.push({cells,kind:isChameleonLine?'chameleon':'chain',chain});
+function findConnectionLines(room) {
+  const found=[];
+  for(const cells of boardLines){
+    const tops=cells.map(c=>room.board[c].at(-1));if(!tops.every(Boolean))continue;
+    const isChameleonLine=tops.every(t=>t.animal==='chameleon');let chain=-1;
+    if(!isChameleonLine){
+      const species=tops.map(t=>animals.find(a=>a.id===t.animal));
+      if(species.some(a=>!a||a.chain>=4)||!species.every(a=>a.chain===species[0].chain))continue;
+      if(species.map(a=>a.level).sort((a,b)=>a-b).join(',')!=='1,2,3')continue;
+      chain=species[0].chain;
     }
-    if(!found.length)break;
-    const overlaps=found.some((line,index)=>found.slice(index+1).some(other=>line.cells.some(cell=>other.cells.includes(cell))));
-    if(overlaps){
-      room.pendingEffect={type:'line-choice',playerId:actor.id,lines:found,chainCount,hasConnection};
-      note(room,`${actor.name}同時完成多條食物鏈，請選擇先清除哪一條。`,'normal',{kind:'connection',cells:found.flatMap(line=>line.cells)});
+    found.push({cells,kind:isChameleonLine?'chameleon':'chain',chain});
+  }
+  return found;
+}
+function continueConnectionResolution(room,actor) {
+  const resolution=room.connectionResolution;
+  if(!resolution||resolution.actorId!==actor.id||room.pendingEffect||room.effectQueue.length)return;
+  if(resolution.removedLines<resolution.maxLines){
+    const found=findConnectionLines(room);
+    if(found.length>1){
+      room.pendingEffect={type:'line-choice',playerId:actor.id,lines:found,connectionResolution:true};
+      note(room,`${actor.name}同時完成多條連線，請選擇先清除哪一條。`,'normal',{kind:'connection',cells:found.flatMap(line=>line.cells)});
       return;
     }
-    clearConnectionLines(room,found);
-    if(actor.ghost&&actor.ghostActionInProgress)actor.ghostConnectionSuccess=true;
-    for(const line of found){if(line.kind==='chameleon')passHandsToNextPlayers(room);else chainCount++;}
-    hasConnection=true;
+    if(found.length===1){
+      const [line]=found;startConnectionExtraMove(room,actor,line);return;
+    }
   }
-  awardConnectionRewards(room,actor,chainCount,hasConnection);
+  const removedLines=resolution.removedLines;
+  if(actor.ghost&&actor.ghostActionInProgress&&actor.ghostConnectionSuccess)completeGhostAction(room,actor);
+  if(removedLines)note(room,`本回合共移除 ${removedLines} 條連線（包含變色龍連線），依此數量結算連線抽取獎勵。`,'connection');
+  awardConnectionRewards(room,actor,removedLines);
+  if(room.pendingEffect||room.effectQueue.length)return;
+  completeConnectionResolution(room,actor);
+}
+function startConnectionExtraMove(room,actor,line){
+  clearConnectionLines(room,[line]);
+  const resolution=room.connectionResolution;if(!resolution)return;
+  resolution.removedLines++;
+  if(line.kind==='chameleon')passHandsToNextPlayers(room);
+  if(actor.ghost&&actor.ghostActionInProgress)actor.ghostConnectionSuccess=true;
+  const targets=room.board.map((stack,cell)=>stack.length?cell:-1).filter(cell=>cell>=0);
+  if(targets.length){
+    room.pendingEffect={type:'connection-move',playerId:actor.id,targets};
+    note(room,`${actor.name}因完成連線獲得額外附身移動，請選擇一隻動物並移至相鄰格。`,'normal',{kind:'effect',cells:line.cells});
+  }else{
+    note(room,'場上沒有可附身移動的動物，繼續檢查連線。');
+    continueConnectionResolution(room,actor);
+  }
+}
+function completeConnectionResolution(room,actor){
+  room.connectionRewardQueue=null;room.connectionResolution=null;
+  advanceTurn(room,actor);
+}
+function resolveLines(room, actor) {
+  if(!room.connectionResolution||room.connectionResolution.actorId!==actor.id){
+    room.connectionResolution={actorId:actor.id,removedLines:0,maxLines:room.players.filter(player=>!player.ghost).length,awaitingMove:false};
+  }
+  continueConnectionResolution(room,actor);
 }
 function handle(room,p,msg){
   if(room.winner)return;
@@ -421,15 +458,25 @@ function handle(room,p,msg){
     const pending=room.pendingEffect,line=pending?.lines?.[msg.lineIndex];
     if(!pending||pending.type!=='line-choice'||pending.playerId!==p.id||!Array.isArray(line?.cells))return;
     room.pendingEffect=null;
-    clearConnectionLines(room,[line]);
-    let chainCount=pending.chainCount||0;
-    if(line.kind==='chameleon')passHandsToNextPlayers(room);else chainCount++;
-    if(p.ghost&&p.ghostActionInProgress)p.ghostConnectionSuccess=true;
-    resolveLines(room,p,chainCount,true);
-    if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=p.id;if(!room.pendingEffect)resolvePendingEffects(room,p);}
-    else if(p.ghost&&p.ghostActionInProgress){room.advanceAfterEffects=p.id;finishAction(room,p);}
-    else {room.advanceAfterEffects=null;advanceTurn(room,p);}
+    startConnectionExtraMove(room,p,line);
     broadcast(room);return;
+  }
+  if(msg.type==='connectionMove'){
+    const pending=room.pendingEffect;
+    if(!pending||pending.type!=='connection-move'||pending.playerId!==p.id||!pending.targets.includes(msg.from)||!Number.isInteger(msg.to)||msg.to<0||msg.to>8||!adjacentCells(msg.from).includes(msg.to))return;
+    const source=room.board[msg.from],piece=source.at(-1);if(!piece)return;
+    source.pop();placeMovedPiece(room,piece,msg.to);
+    room.pendingEffect=null;room.effectQueue=[];room.effectSeen=new Set();
+    room.connectionResolution.awaitingMove=true;
+    queueReveal(room,msg.from);
+    if(['移動','移動後'].includes(animals.find(a=>a.id===piece.animal)?.trigger))room.effectQueue.push({type:'after-move',pieceId:piece.uid,target:msg.to});
+    note(room,`${p.name}因連線獎勵附身移動${animals.find(a=>a.id===piece.animal)?.name||'動物'}。`,'normal',{kind:'move',from:msg.from,to:msg.to,animal:piece.animal});
+    resolvePendingEffects(room,p);broadcast(room);return;
+  }
+  if(msg.type==='connection-move-skip'){
+    const pending=room.pendingEffect;
+    if(!pending||pending.type!=='connection-move'||pending.playerId!==p.id)return;
+    room.pendingEffect=null;continueConnectionResolution(room,p);broadcast(room);return;
   }
   if(msg.type==='comboReturn'){
     const pending=room.pendingEffect;
@@ -437,8 +484,8 @@ function handle(room,p,msg){
     const [returned]=p.hand.splice(msg.handIndex,1);room.bag.push(returned);shuffle(room.bag);room.pendingEffect=null;
     note(room,`${p.name}因超額完成，將 1 枚棋子放回靈魂庫。`,'connection');
     processConnectionRewards(room,p);
-    if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=p.id;if(!room.pendingEffect)resolvePendingEffects(room,p);}
-    else {room.connectionRewardQueue=null;room.advanceAfterEffects=null;advanceTurn(room,p);}
+    if(room.pendingEffect||room.effectQueue.length){if(!room.pendingEffect)resolvePendingEffects(room,p);}
+    else {room.advanceAfterEffects=null;if(room.connectionResolution)completeConnectionResolution(room,p);else advanceTurn(room,p);}
     broadcast(room);return;
   }
   if(msg.type==='grasshopperSwap'){
@@ -621,11 +668,7 @@ function handle(room,p,msg){
     draw(room,p,1);note(room,hadPartialAction?`${p.name}無法完成剩餘行動，抽取 1 枚靈魂並跳過。`:`${p.name}無法完成本回合行動，抽取 1 枚靈魂並跳過。`);
     room.active=null;room.botPlan=null;
     if(room.effectQueue.length){room.advanceAfterEffects=p.id;resolvePendingEffects(room,p);}
-    else{
-      resolveLines(room,p);
-      if(room.pendingEffect||room.effectQueue.length){room.advanceAfterEffects=p.id;if(!room.pendingEffect)resolvePendingEffects(room,p);}
-      else advanceTurn(room,p);
-    }
+    else resolveLines(room,p);
   }
   broadcast(room);
 }
@@ -658,6 +701,13 @@ function runBotStep(room,bot){
         let move=preferred&&pending.targets.includes(preferred.from)&&matchesGhostAnimal(preferred.from)&&adjacentCells(preferred.from).includes(preferred.to)?preferred:null;
         if(!move){const from=pending.targets.find(cell=>room.board[cell].length&&(pending.animal==='chameleon'||room.board[cell].at(-1)?.animal===pending.animal));if(Number.isInteger(from))move={from,to:adjacentCells(from)[0]};}
         if(move)handle(room,bot,{type:'ghostMove',from:move.from,to:move.to});
+        return;
+      }
+      if(room.pendingEffect.type==='connection-move'){
+        const pending=room.pendingEffect,preferred=chooseMove(board,bot.id,bot.hand,room.selectedChains);
+        let move=preferred&&pending.targets.includes(preferred.from)&&adjacentCells(preferred.from).includes(preferred.to)?preferred:null;
+        if(!move){const from=pending.targets.find(cell=>room.board[cell].length);if(Number.isInteger(from))move={from,to:adjacentCells(from)[0]};}
+        if(move)handle(room,bot,{type:'connectionMove',from:move.from,to:move.to});else handle(room,bot,{type:'connection-move-skip'});
         return;
       }
       let action=choosePendingAction(board,bot.hand,room.pendingEffect,bot.id,room.selectedChains);
