@@ -343,11 +343,10 @@ function applySharedScores(candidates,owner,riskMode=candidates.some(candidate=>
     candidate.baseScore=weights.line*lines[index]+weights.defense*defenses[index]+weights.hand*hands[index];
   });
 }
-function stochasticTopThree(candidates){
-  const ranked=candidates.slice().sort((a,b)=>b.score-a.score).slice(0,3);
+function stochasticTopTwo(candidates){
+  const ranked=candidates.slice().sort((a,b)=>b.score-a.score).slice(0,2);
   if(ranked.length<2)return ranked[0]||null;
-  const weights=ranked.length===3?[0.70,0.25,0.05]:[0.70,0.30];
-  const total=weights.reduce((sum,value)=>sum+value,0),roll=Math.random()*total;let accumulated=0;
+  const weights=[0.90,0.10],roll=Math.random();let accumulated=0;
   for(let index=0;index<ranked.length;index++){accumulated+=weights[index];if(roll<accumulated)return ranked[index];}
   return ranked.at(-1);
 }
@@ -379,7 +378,7 @@ function selectDeepCandidate(candidates,owner,maxStates=4,_threatWeight=10000,ac
   const lineNorm=normalizeValues(selected.map(candidate=>candidate.lineScore??candidate.baseScore??0)),handNorm=normalizeValues(selected.map(candidate=>candidate.handScore??0));
   const weights=sharedWeights(selected.some(candidate=>candidate.riskMode));
   const ranked=selected.map((candidate,index)=>({candidate,score:weights.line*lineNorm[index]+weights.defense*(defenseNorm[index]*0.55+responseNorm[index]*0.45)+weights.hand*handNorm[index]}));
-  const chosen=stochasticTopThree(ranked);
+  const chosen=stochasticTopTwo(ranked);
   return chosen?{candidate:chosen.candidate,score:chosen.score}:null;
 }
 function chooseTurnPlan(board,hand,owner,activeChains=[]) {
