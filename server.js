@@ -27,13 +27,26 @@ const colors = ['#eb785d', '#4c9b8a', '#6384d8', '#d69a3d'];
 const code = () => Math.random().toString(36).slice(2, 6).toUpperCase();
 const shuffle = a => { for (let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; };
 function rememberBotVisibleTops(room) {
-  if(!room.botKnownPieces)room.botKnownPieces=new Set();
-  for(const stack of room.board){const top=stack.at(-1);if(top)room.botKnownPieces.add(top.uid);}
+  room.aiBoardStep??=0;room.lastVisibleTopIds??=new Set();
+  const signature=room.board.map(stack=>stack.map(piece=>piece.uid).join(',')).join('|');
+  if(room.aiBoardSignature!==signature){room.aiBoardSignature=signature;room.aiBoardStep++;}
+  const visibleTopIds=new Set();
+  for(const stack of room.board){const top=stack.at(-1);if(top)visibleTopIds.add(top.uid);}
+  for(const bot of room.players.filter(player=>player.isBot)){
+    bot.knownPieces??=new Map();
+    for(const stack of room.board){
+      const top=stack.at(-1);
+      if(top&&(!room.lastVisibleTopIds.has(top.uid)||!bot.knownPieces.has(top.uid)))bot.knownPieces.set(top.uid,{step:room.aiBoardStep});
+      for(const piece of stack)if(piece.owner===bot.id&&!bot.knownPieces.has(piece.uid))bot.knownPieces.set(piece.uid,{step:room.aiBoardStep});
+    }
+  }
+  room.lastVisibleTopIds=visibleTopIds;
 }
-function aiViewBoard(room) {
-  const known=room.botKnownPieces||new Set();
+function aiViewBoard(room,bot) {
+  const known=bot?.knownPieces||new Map(),strength=bot?.aiStrength||2,rememberSteps=strength===1?3:strength===2?8:0;
   return room.board.map(stack=>stack.map((piece,index)=>{
-    if(index===stack.length-1||known.has(piece.uid))return {...piece,effectTriggeredThisTurn:room.effectTriggeredThisTurn?.has(piece.uid)||false};
+    const isTop=index===stack.length-1,isSecond=strength===3&&index===stack.length-2,isOwn=piece.owner===bot?.id,lastSeen=known.get(piece.uid)?.step,remembered=strength<3&&Number.isFinite(lastSeen)&&room.aiBoardStep-lastSeen<=rememberSteps;
+    if(isTop||isSecond||isOwn||remembered)return {...piece,effectTriggeredThisTurn:room.effectTriggeredThisTurn?.has(piece.uid)||false};
     return {uid:`unknown-${piece.uid}`,animal:'unknown',level:0,owner:'unknown',unknown:true};
   }));
 }
@@ -49,7 +62,7 @@ function broadcast(room) {
 }
 function publicState(room, viewerId) {
   return { code:room.code, started:room.started, hostId:room.hostId, turn:room.turn, active:room.active,
-    players:room.players.map(({id,name,hand,color,connected,isBot,seat,ghost,ghostSoul})=>({id,name,hand:id===viewerId?hand:[],handCount:hand.length,color,connected,isBot:!!isBot,seat,ghost:!!ghost,ghostSoul:ghostSoul||null})),
+    players:room.players.map(({id,name,hand,color,connected,isBot,seat,ghost,ghostSoul,aiStrength})=>({id,name,hand:id===viewerId?hand:[],handCount:hand.length,color,connected,isBot:!!isBot,seat,ghost:!!ghost,ghostSoul:ghostSoul||null,aiStrength:isBot?(aiStrength||2):null})),
     board:room.board, bagCount:room.bag.length, log:room.log.slice(-17).map(entry=>typeof entry==='string'?{text:entry,type:'normal',snapshot:snapshotBoard(room)}:{text:entry.text,type:entry.type,action:entry.action||null,snapshot:entry.snapshot||snapshotBoard(room)}), winner:room.winner,
     pendingEffect:room.pendingEffect?{type:room.pendingEffect.type,playerId:room.pendingEffect.playerId,pieceId:room.pendingEffect.pieceId,from:room.pendingEffect.from,animal:room.pendingEffect.animal,targets:room.pendingEffect.targets,lines:room.pendingEffect.lines,...(room.pendingEffect.type==='fox-return'&&room.pendingEffect.playerId===viewerId?{count:room.pendingEffect.count}:{})}:null,
     lineEvents:room.lineEvents||[], eliminationEvent:room.eliminationEvent||null,
@@ -622,7 +635,7 @@ function handle(room,p,msg){
     const seal=findPiece(room,pending.pieceId);if(!seal){room.pendingEffect=null;resolvePendingEffects(room,p);broadcast(room);return;}
     const [chosen]=p.hand.splice(msg.handIndex,1);
     const species=animals.find(a=>a.id===chosen),piece={uid:room.nextPieceId++,animal:chosen,...(species.level===0?{}:{level:species.level}),owner:p.id};
-    if(p.isBot)room.botKnownPieces?.add(piece.uid);
+    if(p.isBot)p.knownPieces?.set(piece.uid,{step:room.aiBoardStep||0});
     room.board[seal.cell].splice(seal.index,0,piece);room.pendingEffect=null;
     note(room,`${p.name}完成海豹效果。`,'normal',{kind:'effect',cells:[seal.cell],animal:'seal'});
     resolvePendingEffects(room,p);broadcast(room);return;
@@ -680,7 +693,7 @@ function scheduleBot(room,delay=520){
   setTimeout(()=>{room.botScheduled=false;runBotStep(room,bot);},delay);
 }
 function fallbackBotPlan(room,bot){
-  const board=aiViewBoard(room),create=chooseCreate(board,bot.hand,bot.id,room.selectedChains);
+  const board=aiViewBoard(room,bot),create=chooseCreate(board,bot.hand,bot.id,room.selectedChains);
   if(create)return{create,move:null,order:'create-first'};
   const move=chooseMove(board,bot.id,bot.hand,room.selectedChains);
   if(move)return{create:null,move,order:'move-first'};
@@ -694,7 +707,7 @@ function runBotStep(room,bot){
   const aiStepStarted=process.hrtime.bigint();
   try{
     if(isPending){
-      const board=aiViewBoard(room);
+      const board=aiViewBoard(room,bot);
       if(room.pendingEffect.type==='ghost-move'){
         const pending=room.pendingEffect,preferred=chooseMove(board,bot.id,bot.hand,room.selectedChains);
         const matchesGhostAnimal=cell=>pending.animal==='chameleon'||board[cell].at(-1)?.animal===pending.animal;
@@ -729,7 +742,7 @@ function runBotStep(room,bot){
       if(room.active?.moved){
         const planned=room.botPlan?.playerId===bot.id?room.botPlan.create:null;
         const create=planned&&bot.hand.includes(planned.animal)&&canCreate(room,planned.animal,planned.cell)
-          ?planned:chooseCreate(aiViewBoard(room),bot.hand,bot.id,room.selectedChains);
+          ?planned:chooseCreate(aiViewBoard(room,bot),bot.hand,bot.id,room.selectedChains);
         if(!create){
           note(room,`${bot.name}找不到符合規則的出生位置，抽取1個靈魂並跳過剩餘行動。`);
           draw(room,bot,1);room.active.created=true;room.botPlan=null;finishAction(room,bot);broadcast(room);return;
@@ -738,17 +751,17 @@ function runBotStep(room,bot){
         handle(room,bot,{type:'create',animal:create.animal,cell:create.cell});
         return;
       }
-      let plan=room.botPlan?.playerId===bot.id?room.botPlan:chooseTurnPlan(aiViewBoard(room),bot.hand,bot.id,room.selectedChains);
+      let plan=room.botPlan?.playerId===bot.id?room.botPlan:chooseTurnPlan(aiViewBoard(room,bot),bot.hand,bot.id,room.selectedChains);
       if(!plan)plan=fallbackBotPlan(room,bot);
       if(!plan){handle(room,bot,{type:'skip'});return;}
       room.botPlan={playerId:bot.id,create:plan.create,move:plan.move,order:plan.order};
       const plannedMove=plan.move&&room.board[plan.move.from]?.at(-1)?.animal===plan.move.animal&&adjacentCells(plan.move.from).includes(plan.move.to);
       if(plan.order==='move-first'&&!room.active?.moved){
-        const action=plannedMove?plan.move:chooseMove(aiViewBoard(room),bot.id,bot.hand,room.selectedChains);
+        const action=plannedMove?plan.move:chooseMove(aiViewBoard(room,bot),bot.id,bot.hand,room.selectedChains);
         if(action){handle(room,bot,{type:'move',from:action.from,to:action.to});return;}
       }
       if(!plan.create||!bot.hand.includes(plan.create.animal)||!canCreate(room,plan.create.animal,plan.create.cell)){
-        plan=chooseTurnPlan(aiViewBoard(room),bot.hand,bot.id,room.selectedChains);
+        plan=chooseTurnPlan(aiViewBoard(room,bot),bot.hand,bot.id,room.selectedChains);
         if(!plan)plan=fallbackBotPlan(room,bot);
         if(!plan){handle(room,bot,{type:'skip'});return;}
         room.botPlan={playerId:bot.id,create:plan.create,move:plan.move,order:'create-first'};
@@ -758,7 +771,7 @@ function runBotStep(room,bot){
     }
     if(!room.active?.moved){
       let action=room.botPlan?.playerId===bot.id?room.botPlan.move:null;
-      if(!action||!room.board[action.from]?.length||room.board[action.from].at(-1)?.animal!==action.animal||!adjacentCells(action.from).includes(action.to))action=chooseMove(aiViewBoard(room),bot.id,bot.hand,room.selectedChains);
+      if(!action||!room.board[action.from]?.length||room.board[action.from].at(-1)?.animal!==action.animal||!adjacentCells(action.from).includes(action.to))action=chooseMove(aiViewBoard(room,bot),bot.id,bot.hand,room.selectedChains);
       room.botPlan=null;
       if(action)handle(room,bot,{type:'move',from:action.from,to:action.to});
       else if(!room.active?.created)handle(room,bot,{type:'skip'});
@@ -776,7 +789,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
 const wss=new WebSocketServer({server});
 wss.on('connection',socket=>{let player=null,room=null;socket.on('message',raw=>{let m;try{m=JSON.parse(raw);}catch{return;}
   if(m.type==='createRoom'||m.type==='joinRoom'){const name=String(m.name||'實習生').trim().slice(0,16)||'實習生';let r;
-    if(m.type==='createRoom'){let c;do{c=code();}while(rooms.has(c));r={code:c,players:[],board:Array.from({length:9},()=>[]),bag:[],started:false,turn:0,active:null,hostId:null,log:[],winner:null,pendingEffect:null,effectQueue:[],effectSeen:new Set(),effectTriggeredThisTurn:new Set(),botKnownPieces:new Set(),nextPieceId:1,lineEvents:[],nextLineEventId:1,eliminationEvent:null,nextEliminationEventId:1,selectedChains:null,advanceAfterEffects:null,botScheduled:false,botThinking:false,botPlan:null};rooms.set(c,r);}
+    if(m.type==='createRoom'){let c;do{c=code();}while(rooms.has(c));r={code:c,players:[],board:Array.from({length:9},()=>[]),bag:[],started:false,turn:0,active:null,hostId:null,log:[],winner:null,pendingEffect:null,effectQueue:[],effectSeen:new Set(),effectTriggeredThisTurn:new Set(),aiBoardStep:0,aiBoardSignature:null,lastVisibleTopIds:new Set(),nextPieceId:1,lineEvents:[],nextLineEventId:1,eliminationEvent:null,nextEliminationEventId:1,selectedChains:null,advanceAfterEffects:null,botScheduled:false,botThinking:false,botPlan:null};rooms.set(c,r);}
     else r=rooms.get(String(m.code||'').toUpperCase());
     if(!r){socket.send(JSON.stringify({type:'error',message:'找不到這個房間代碼。'}));return;}
     if(r.started||r.players.length>=4){socket.send(JSON.stringify({type:'error',message:'房間已開始或人數已滿。'}));return;}
@@ -789,7 +802,8 @@ wss.on('connection',socket=>{let player=null,room=null;socket.on('message',raw=>
     if(!room||!player){socket.send(JSON.stringify({type:'error',message:'請先加入房間。'}));return;}
     const seat=Number(m.seat);
     if(room.started||room.players.length>=4||!Number.isInteger(seat)||seat<0||seat>3||room.players.some(existing=>existing.seat===seat)){socket.send(JSON.stringify({type:'error',message:'這個位置目前無法加入 AI。'}));return;}
-    const bot={id:`bot-${room.code}-${seat}-${Math.random().toString(36).slice(2,6)}`,name:`AI 實習生 ${seat+1}`,seat,color:colors[seat],hand:[],connected:true,socket:null,isBot:true};
+    const aiStrength=[1,2,3].includes(Number(m.aiStrength))?Number(m.aiStrength):2;
+    const bot={id:`bot-${room.code}-${seat}-${Math.random().toString(36).slice(2,6)}`,name:`AI 實習生 ${seat+1}`,seat,color:colors[seat],hand:[],connected:true,socket:null,isBot:true,aiStrength,knownPieces:new Map()};
     room.players.push(bot);room.players.sort((a,b)=>a.seat-b.seat);note(room,`${bot.name}加入轉生局考核。`);broadcast(room);return;
   }
   if(room&&player)handle(room,player,m);
