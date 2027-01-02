@@ -49,6 +49,8 @@ function render(){
  const replayCells=new Set([...(replayAction?.cells||[]),...(Number.isInteger(replayAction?.cell)?[replayAction.cell]:[]),...(replayAction?.kind==='move'?[replayAction.from,replayAction.to].filter(Number.isInteger):[])]);
  const boardView=replayEntry&&replayEntry.snapshot?replayEntry.snapshot.map(cell=>cell?Array.from({length:Math.max(1,Number(cell.count)||1)},(_,index)=>({animal:index===Math.max(1,Number(cell.count)||1)-1?cell.animal:'unknown',owner:null})):[]):state.board;
  $('#action-help').textContent=actionHelpText(self,turn,myTurn);
+ const canSkipTurn=state.started&&myTurn&&!self?.ghost&&!state.pendingEffect&&!(state.active?.created&&state.active?.moved);
+ #skip-turn.classList.toggle('hidden',!canSkipTurn);
  $('#lobby').classList.add('hidden');$('#game').classList.remove('hidden');$('#room-display').textContent=state.code;$('#bag-count').textContent=state.bagCount;$('#player-count').textContent=`(${state.players.length}/4)`;
  $('#start').classList.toggle('hidden',me!==state.hostId||state.started);$('#chain-select').classList.toggle('hidden',me!==state.hostId||state.started);$('#waiting-hint').textContent=state.started?'':state.players.length<2?'至少需要2位玩家才能開始；點擊＋可加入 AI':'點擊＋補入 AI，準備完成後由房主開始';renderChainSettings();
  $('#players').innerHTML=Array.from({length:4},(_,seat)=>state.players.find(p=>p.seat===seat)).map((p,seat)=>p?`<div class="player player-seat ${p.id===turn?.id&&state.started?'current':''} ${p.ghost?'ghost-seat':''}"><i class="dot" style="--c:${p.color}"></i><span>${esc(p.name)}</span>${p.id===state.hostId?' <span class="seat-role">房主</span>':''}${p.isBot?' <span class="bot-tag">AI ${p.aiStrength||2}級</span>':''}${p.ghost?` <span class="ghost-tag">遊魂${p.ghostSoul?` · 公開抽到${names[p.ghostSoul]||'棋子'}`:''}</span>`:''}<small>${p.handCount??p.hand.length}個靈魂</small></div>`:`<button type="button" class="player-seat-empty" data-add-ai="${seat}" aria-label="在位置 ${seat+1} 加入 AI 實習生" title="點擊加入 AI 實習生" ${state.started||state.players.length>=4?'disabled':''}>＋</button>`).join('');
@@ -141,3 +143,5 @@ document.addEventListener('contextmenu',e=>{if(!state||!$('#game').contains(e.ta
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&mode)cancelSelection();});
 $('#log-snapshot-dock').addEventListener('mouseenter',()=>clearTimeout(logSnapshotHideTimer));$('#log-snapshot-dock').addEventListener('mouseleave',scheduleHideLogSnapshot);
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+
+#skip-turn.onclick=()=>send({type:'skip'});
