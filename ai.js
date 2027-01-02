@@ -328,31 +328,42 @@ function bestResponseScoreImpl(board,attacker='human',activeChains=null) {
 function bestResponseScore(...args){return profileCall('bestResponseScore',()=>bestResponseScoreImpl(...args));}
 function normalizeValues(values){
   if(!values.length)return[];
-  const min=Math.min(...values),max=Math.max(...values);
+  const safe=values.map(value=>Number.isFinite(Number(value))?Number(value):0),min=Math.min(...safe),max=Math.max(...safe);
   if(max===min)return values.map(()=>0.5);
-  return values.map(value=>(value-min)/(max-min));
+  return safe.map(value=>Math.max(0,Math.min(1,(value-min)/(max-min))));
 }
-function sharedWeights(riskMode){return riskMode?{line:0.05,defense:0.20,hand:0.75}:{line:0.50,defense:0.30,hand:0.20};}
-function applySharedScores(candidates,owner,riskMode=candidates.some(candidate=>(candidate.finalHand??0)>=6)){
+function sharedWeights(riskMode){return riskMode?{line:0.35,defense:0.20,hand:0.45}:{line:0.55,defense:0.25,hand:0.20};}
+function highPressureWithKrill(hand,candidates){
+  return hand.includes('krill')&&(hand.length>=5||candidates.some(candidate=>(candidate.finalHand??0)>=6));
+}
+function applySharedScores(candidates,owner,riskMode,baselineBoard){
   if(!candidates.length)return;
   const lines=normalizeValues(candidates.map(candidate=>candidate.lineScore??candidate.baseScore??0));
   const defenses=normalizeValues(candidates.map(candidate=>candidate.defenseScore??-defenseRisk(candidate.after||[],owner)));
   const hands=normalizeValues(candidates.map(candidate=>candidate.handScore??0)),weights=sharedWeights(riskMode);
+  const baselineRisk=baselineBoard?defenseRisk(baselineBoard,owner):null;
+  const baselineLine=baselineBoard?positionScore(baselineBoard,owner):null;
   candidates.forEach((candidate,index)=>{
     candidate.sharedLine=lines[index];candidate.sharedDefense=defenses[index];candidate.sharedHand=hands[index];candidate.riskMode=riskMode;
-    candidate.baseScore=weights.line*lines[index]+weights.defense*defenses[index]+weights.hand*hands[index];
+    const resultBoard=candidate.after||baselineBoard;
+    const advancesLine=candidate.completedConnection||(baselineLine!==null&&positionScore(resultBoard,owner)>baselineLine);
+    const reducesThreat=baselineRisk!==null&&defenseRisk(resultBoard,owner)<baselineRisk;
+    candidate.synergyBonus=advancesLine&&reducesThreat?0.4:0;
+    candidate.baseScore=weights.line*lines[index]+weights.defense*defenses[index]+weights.hand*hands[index]+candidate.synergyBonus;
   });
 }
 function stochasticTopTwo(candidates){
   const ranked=candidates.slice().sort((a,b)=>b.score-a.score).slice(0,2);
   if(ranked.length<2)return ranked[0]||null;
+  if(ranked[1].score<ranked[0].score*0.85)return ranked[0];
   const weights=[0.90,0.10],roll=Math.random();let accumulated=0;
   for(let index=0;index<ranked.length;index++){accumulated+=weights[index];if(roll<accumulated)return ranked[index];}
   return ranked.at(-1);
 }
-function selectDeepCandidate(candidates,owner,maxStates=4,_threatWeight=10000,activeChains=null){
+function selectDeepCandidate(candidates,owner,maxStates=4,_threatWeight=10000,activeChains=null,hand=[],baselineBoard=null){
   if(!candidates.length)return null;
-  applySharedScores(candidates,owner);
+  const riskMode=highPressureWithKrill(hand,candidates);
+  applySharedScores(candidates,owner,riskMode,baselineBoard);
   const avoidOrcaHandIncrease=hasActiveChain(activeChains,2);
   candidates.sort((a,b)=>b.baseScore-a.baseScore);
   const selected=[],keys=new Set();
@@ -376,8 +387,8 @@ function selectDeepCandidate(candidates,owner,maxStates=4,_threatWeight=10000,ac
   const responseValues=selected.map(candidate=>-responseCache.get(candidate.replyKey)),responseNorm=normalizeValues(responseValues);
   const defenseNorm=normalizeValues(selected.map((candidate,index)=>candidate.defenseScore??-defenseRisk(candidate.after||[],owner)));
   const lineNorm=normalizeValues(selected.map(candidate=>candidate.lineScore??candidate.baseScore??0)),handNorm=normalizeValues(selected.map(candidate=>candidate.handScore??0));
-  const weights=sharedWeights(selected.some(candidate=>candidate.riskMode));
-  const ranked=selected.map((candidate,index)=>({candidate,score:weights.line*lineNorm[index]+weights.defense*(defenseNorm[index]*0.55+responseNorm[index]*0.45)+weights.hand*handNorm[index]}));
+  const weights=sharedWeights(riskMode);
+  const ranked=selected.map((candidate,index)=>({candidate,score:weights.line*lineNorm[index]+weights.defense*(defenseNorm[index]*0.55+responseNorm[index]*0.45)+weights.hand*handNorm[index]+(candidate.synergyBonus||0)}));
   const chosen=stochasticTopTwo(ranked);
   return chosen?{candidate:chosen.candidate,score:chosen.score}:null;
 }
@@ -394,10 +405,10 @@ function chooseTurnPlan(board,hand,owner,activeChains=[]) {
       const finalHand=expectedHandAfterTurn(board,option,hand,outcome);
       const lineScore=wins*10+positionScore(outcome,owner)+positionScore(after,owner)*0.35;
       const defenseScore=-defenseRisk(outcome,owner),handScore=-finalHand-(finalHand>=6?(finalHand-5)*2:0);
-      candidates.push({option,outcome,after,lineScore,defenseScore,handScore,finalHand,baseScore:lineScore,replyKey:boardKey(after),orcaGain:newlyTriggeredOrcaCount(board,outcome)>0});
+      candidates.push({option,outcome,after,lineScore,defenseScore,handScore,finalHand,completedConnection:wins>0,baseScore:lineScore,replyKey:boardKey(after),orcaGain:newlyTriggeredOrcaCount(board,outcome)>0});
     }
   }
-  const selected=selectDeepCandidate(candidates,owner,4,10000,activeChains);
+  const selected=selectDeepCandidate(candidates,owner,4,10000,activeChains,hand,board);
   return selected?{create:selected.candidate.option.create,move:selected.candidate.option.move,order:selected.candidate.option.order,score:selected.score}:null;
 }
 function chooseCreate(board,hand,owner,activeChains=[]) {
@@ -411,11 +422,11 @@ function chooseCreate(board,hand,owner,activeChains=[]) {
         const wins=completedLines(outcome).length?1:0,after=cloneBoard(outcome);clearLines(after);
         const finalHand=hand.length-1+newlyTriggeredOrcaCount(board,outcome),lineScore=wins*10+positionScore(outcome,owner)+positionScore(after,owner)*0.35;
         const defenseScore=-defenseRisk(outcome,owner),handScore=-finalHand-(finalHand>=6?(finalHand-5)*2:0);
-        candidates.push({after,lineScore,defenseScore,handScore,finalHand,baseScore:lineScore,replyKey:boardKey(after),action:{animal,cell},orcaGain:newlyTriggeredOrcaCount(board,outcome)>0});
+        candidates.push({after,lineScore,defenseScore,handScore,finalHand,completedConnection:wins>0,baseScore:lineScore,replyKey:boardKey(after),action:{animal,cell},orcaGain:newlyTriggeredOrcaCount(board,outcome)>0});
       }
     }
   }
-  return selectDeepCandidate(candidates,owner,4,10000,activeChains)?.candidate.action||null;
+  return selectDeepCandidate(candidates,owner,4,10000,activeChains,hand,board)?.candidate.action||null;
 }
 function chooseMove(board,owner,hand=[],activeChains=[]) {
   const candidates=[];
@@ -429,24 +440,24 @@ function chooseMove(board,owner,hand=[],activeChains=[]) {
       const wins=completedLines(outcome).length?1:0,cleared=cloneBoard(outcome);clearLines(cleared);
       const finalHand=hand.length+newlyTriggeredOrcaCount(board,outcome),lineScore=wins*10+positionScore(outcome,owner)+positionScore(cleared,owner)*0.35;
       const defenseScore=-defenseRisk(outcome,owner),handScore=-finalHand-(finalHand>=6?(finalHand-5)*2:0);
-      candidates.push({after:cleared,lineScore,defenseScore,handScore,finalHand,baseScore:lineScore,replyKey:boardKey(cleared),action,orcaGain:newlyTriggeredOrcaCount(board,outcome)>0});
+      candidates.push({after:cleared,lineScore,defenseScore,handScore,finalHand,completedConnection:wins>0,baseScore:lineScore,replyKey:boardKey(cleared),action,orcaGain:newlyTriggeredOrcaCount(board,outcome)>0});
     }
   }
-  return selectDeepCandidate(candidates,owner,4,10000,activeChains)?.candidate.action||null;
+  return selectDeepCandidate(candidates,owner,4,10000,activeChains,hand,board)?.candidate.action||null;
 }
 function locate(board,uid) {
   for(let cell=0;cell<board.length;cell++){const index=board[cell].findIndex(piece=>piece.uid===uid);if(index>=0)return{cell,index,piece:board[cell][index]};}
   return null;
 }
-function chooseTarget(board,targets,simulate,owner='ai',activeChains=null) {
+function chooseTarget(board,targets,simulate,owner='ai',activeChains=null,hand=[]) {
   const candidates=[];
   for(const to of targets){
     const next=cloneBoard(board);if(!simulate(next,to))continue;
     const after=cloneBoard(next),wins=completedLines(next).length?1:0;clearLines(after);
     const lineScore=wins*10+positionScore(next,owner)+positionScore(after,owner)*0.35,defenseScore=-defenseRisk(next,owner);
-    candidates.push({after,lineScore,defenseScore,baseScore:lineScore,replyKey:boardKey(after),target:to});
+    candidates.push({after,lineScore,defenseScore,completedConnection:wins>0,baseScore:lineScore,replyKey:boardKey(after),target:to});
   }
-  return selectDeepCandidate(candidates,owner,3,10000,activeChains)?.candidate.target??null;
+  return selectDeepCandidate(candidates,owner,3,10000,activeChains,hand,board)?.candidate.target??null;
 }
 function cardValue(animal,board,hand) {
   const species=SPECIES[animal];if(!species)return -10;
@@ -471,9 +482,9 @@ function choosePendingAction(board,hand,pending,botId,activeChains=[]) {
       const next=cloneBoard(board);for(const cell of line.cells||[])next[cell]?.pop();
       const wins=completedLines(next).length?1:0,after=cloneBoard(next);clearLines(after);
       const lineScore=wins*10+positionScore(next,botId)+positionScore(after,botId)*0.35,defenseScore=-defenseRisk(next,botId);
-      candidates.push({after,lineScore,defenseScore,baseScore:lineScore,replyKey:boardKey(after),lineIndex});
+      candidates.push({after,lineScore,defenseScore,completedConnection:wins>0,baseScore:lineScore,replyKey:boardKey(after),lineIndex});
     }
-    const best=selectDeepCandidate(candidates,botId,3,10000,activeChains)?.candidate;
+    const best=selectDeepCandidate(candidates,botId,3,10000,activeChains,hand,board)?.candidate;
     return best?{type:'lineChoice',lineIndex:best.lineIndex}:null;
   }
   if(pending.type==='fox-return'){
@@ -482,13 +493,13 @@ function choosePendingAction(board,hand,pending,botId,activeChains=[]) {
       const animals=indexes.map(index=>hand[index]),cost=animals.reduce((sum,animal)=>sum+cardValue(animal,board,hand),0);
       candidates.push({after:board,lineScore:positionScore(board,botId),defenseScore:-defenseRisk(board,botId),handScore:-cost,baseScore:-cost,replyKey:`${boardKey(board)}:fox:${indexes.join(',')}`,animals});
     }
-    const selected=selectDeepCandidate(candidates,botId,3,10000,activeChains)?.candidate;
+    const selected=selectDeepCandidate(candidates,botId,3,10000,activeChains,hand,board)?.candidate;
     return{type:'foxReturn',animals:selected?.animals||hand.slice(0,count)};
   }
   if(pending.type==='seal-select'){
     const seal=locate(board,pending.pieceId);if(!seal)return{type:'sealChoose',handIndex:0};
     const candidates=hand.map((animal,handIndex)=>({after:board,lineScore:positionScore(board,botId),defenseScore:-defenseRisk(board,botId),handScore:-cardValue(animal,board,hand),baseScore:-cardValue(animal,board,hand),replyKey:`${boardKey(board)}:seal:${handIndex}`,handIndex}));
-    return{type:'sealChoose',handIndex:selectDeepCandidate(candidates,botId,3,10000,activeChains)?.candidate.handIndex??0};
+    return{type:'sealChoose',handIndex:selectDeepCandidate(candidates,botId,3,10000,activeChains,hand,board)?.candidate.handIndex??0};
   }
   if(pending.type==='reveal-choice'){
     const options=[];
@@ -498,10 +509,10 @@ function choosePendingAction(board,hand,pending,botId,activeChains=[]) {
       for(const outcome of revealRabbitOutcomes(next,candidate.cell,0,hand,botId)){
         const after=cloneBoard(outcome);clearLines(after);
         const finalHand=hand.length+newlyTriggeredOrcaCount(board,outcome),lineScore=completedLines(outcome).length*10+positionScore(outcome,botId)+positionScore(after,botId)*0.35;
-        options.push({after,lineScore,defenseScore:-defenseRisk(outcome,botId),handScore:-finalHand-(finalHand>=6?(finalHand-5)*2:0),finalHand,baseScore:lineScore,replyKey:`${boardKey(after)}:reveal:${candidate.cell}`,target:candidate.cell});
+        options.push({after,lineScore,defenseScore:-defenseRisk(outcome,botId),handScore:-finalHand-(finalHand>=6?(finalHand-5)*2:0),finalHand,completedConnection:completedLines(outcome).length>0,baseScore:lineScore,replyKey:`${boardKey(after)}:reveal:${candidate.cell}`,target:candidate.cell});
       }
     }
-    const best=selectDeepCandidate(options,botId,3,10000,activeChains)?.candidate;
+    const best=selectDeepCandidate(options,botId,3,10000,activeChains,hand,board)?.candidate;
     return best?{type:'effectMove',to:best.target}:null;
   }
   if(pending.type==='grasshopper-swap'){
@@ -513,9 +524,9 @@ function choosePendingAction(board,hand,pending,botId,activeChains=[]) {
       next[piece.cell][piece.index].animal=animal;next[piece.cell][piece.index].level=species.level||undefined;
       const wins=completedLines(next).length?1:0,after=cloneBoard(next);clearLines(after);
       const lineScore=wins*10+positionScore(next,botId)+positionScore(after,botId)*0.35,defenseScore=-defenseRisk(next,botId),handScore=-cardValue(animal,board,hand);
-      candidates.push({after,lineScore,defenseScore,handScore,baseScore:lineScore,replyKey:boardKey(after),handIndex});
+      candidates.push({after,lineScore,defenseScore,handScore,completedConnection:wins>0,baseScore:lineScore,replyKey:boardKey(after),handIndex});
     });
-    return{type:'grasshopperSwap',handIndex:selectDeepCandidate(candidates,botId,3,10000,activeChains)?.candidate.handIndex??0};
+    return{type:'grasshopperSwap',handIndex:selectDeepCandidate(candidates,botId,3,10000,activeChains,hand,board)?.candidate.handIndex??0};
   }
   if(pending.type==='treefrog-swap'){
     const frog=locate(board,pending.pieceId);if(!frog)return null;
@@ -524,9 +535,9 @@ function choosePendingAction(board,hand,pending,botId,activeChains=[]) {
       const [frogTop]=next[current.cell].splice(-1),[otherTop]=next[to].splice(-1);next[current.cell].push(otherTop);next[to].push(frogTop);
       const wins=completedLines(next).length?1:0,after=cloneBoard(next);clearLines(after);
       const lineScore=wins*10+positionScore(next,botId)+positionScore(after,botId)*0.35,defenseScore=-defenseRisk(next,botId);
-      candidates.push({after,lineScore,defenseScore,baseScore:lineScore,replyKey:boardKey(after),target:to});
+      candidates.push({after,lineScore,defenseScore,completedConnection:wins>0,baseScore:lineScore,replyKey:boardKey(after),target:to});
     }
-    const best=selectDeepCandidate(candidates,botId,3,10000,activeChains)?.candidate;
+    const best=selectDeepCandidate(candidates,botId,3,10000,activeChains,hand,board)?.candidate;
     return best?{type:'effectMove',to:best.target}:null;
   }
   if(pending.type==='crocodile-line'){
@@ -536,9 +547,9 @@ function choosePendingAction(board,hand,pending,botId,activeChains=[]) {
       const next=cloneBoard(board);for(const cell of line)if(cell!==crocodile.cell)next[cell].pop();
       const wins=completedLines(next).length?1:0,after=cloneBoard(next);clearLines(after);
       const lineScore=wins*10+positionScore(next,botId)+positionScore(after,botId)*0.35,defenseScore=-defenseRisk(next,botId);
-      candidates.push({after,lineScore,defenseScore,baseScore:lineScore,replyKey:boardKey(after),lineIndex});
+      candidates.push({after,lineScore,defenseScore,completedConnection:wins>0,baseScore:lineScore,replyKey:boardKey(after),lineIndex});
     }
-    const best=selectDeepCandidate(candidates,botId,3,10000,activeChains)?.candidate;
+    const best=selectDeepCandidate(candidates,botId,3,10000,activeChains,hand,board)?.candidate;
     return best?{type:'crocodileLine',lineIndex:best.lineIndex}:null;
   }
   let targets=pending.targets||[];
@@ -549,21 +560,21 @@ function choosePendingAction(board,hand,pending,botId,activeChains=[]) {
         const next=cloneBoard(board);move(next,{from,to});
         const wins=completedLines(next).length?1:0,after=cloneBoard(next);clearLines(after);
         const lineScore=wins*10+positionScore(next,botId)+positionScore(after,botId)*0.35,defenseScore=-defenseRisk(next,botId);
-        candidates.push({after,lineScore,defenseScore,baseScore:lineScore,replyKey:boardKey(after),from});
+        candidates.push({after,lineScore,defenseScore,completedConnection:wins>0,baseScore:lineScore,replyKey:boardKey(after),from});
       }
     }
-    const best=selectDeepCandidate(candidates,botId,3,10000,activeChains)?.candidate;
+    const best=selectDeepCandidate(candidates,botId,3,10000,activeChains,hand,board)?.candidate;
     return best?{type:'effectMove',to:best.from}:null;
   }
   if(pending.type==='rabbit-move'||pending.type==='weasel-target'){
     const from=pending.from,piece=board[from]?.at(-1);if(!piece)return null;
-    const to=chooseTarget(board,targets,(next,dest)=>{move(next,{from,to:dest});return true;},botId,activeChains);
+    const to=chooseTarget(board,targets,(next,dest)=>{move(next,{from,to:dest});return true;},botId,activeChains,hand);
     return to===null?null:{type:'effectMove',to};
   }
   if(pending.type==='krill-place'){
     const remainingHand=hand.slice(),krillIndex=remainingHand.indexOf('krill');if(krillIndex>=0)remainingHand.splice(krillIndex,1);
     const safeTargets=targets.filter(dest=>{const next=cloneBoard(board);put(next,'krill',dest,botId,'effect');return remainingHand.some(animal=>next.some((_,cell)=>canCreate(next,animal,cell)));});
-    const to=chooseTarget(board,safeTargets.length?safeTargets:targets,(next,dest)=>{put(next,'krill',dest,botId,'effect');return true;},botId,activeChains);
+    const to=chooseTarget(board,safeTargets.length?safeTargets:targets,(next,dest)=>{put(next,'krill',dest,botId,'effect');return true;},botId,activeChains,hand);
     return to===null?null:{type:'effectMove',to};
   }
   if(pending.type==='eagle-flight'){
@@ -571,16 +582,16 @@ function choosePendingAction(board,hand,pending,botId,activeChains=[]) {
     const to=chooseTarget(board,targets,(next,dest)=>{
       const bird=locate(next,pending.pieceId);if(!bird||!next[dest]?.length||next[dest].at(-1).uid===pending.pieceId)return false;
       const [piece]=next[bird.cell].splice(bird.index,1);next[dest].push(piece);return true;
-    },botId,activeChains);
+    },botId,activeChains,hand);
     return to===null?null:{type:'effectMove',to};
   }
   if(pending.type==='orca-take'){
-    const to=chooseTarget(board,targets,(next,dest)=>{if(!next[dest]?.length)return false;next[dest].pop();return true;},botId,activeChains);
+    const to=chooseTarget(board,targets,(next,dest)=>{if(!next[dest]?.length)return false;next[dest].pop();return true;},botId,activeChains,hand);
     return to===null?null:{type:'effectMove',to};
   }
   if(pending.type==='python-collect'){
     const python=locate(board,pending.pieceId);if(!python)return null;
-    const to=chooseTarget(board,targets,(next,source)=>{if(!next[source]?.length)return false;const [piece]=next[source].splice(-1);const current=locate(next,pending.pieceId);if(!current)return false;next[current.cell].splice(current.index,0,piece);return true;},botId,activeChains);
+    const to=chooseTarget(board,targets,(next,source)=>{if(!next[source]?.length)return false;const [piece]=next[source].splice(-1);const current=locate(next,pending.pieceId);if(!current)return false;next[current.cell].splice(current.index,0,piece);return true;},botId,activeChains,hand);
     return to===null?null:{type:'effectMove',to};
   }
   return null;
