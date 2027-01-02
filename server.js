@@ -678,7 +678,7 @@ function handle(room,p,msg){
   }
   if(msg.type==='skip'&&!(room.active?.created&&room.active?.moved)){
     const hadPartialAction=!!(room.active?.created||room.active?.moved);
-    draw(room,p,1);note(room,hadPartialAction?`${p.name}無法完成剩餘行動，抽取 1 枚靈魂並跳過。`:`${p.name}無法完成本回合行動，抽取 1 枚靈魂並跳過。`);
+    draw(room,p,1);note(room,`${p.name}${hadPartialAction?'未完成本回合剩餘行動':'未完成本回合行動'}，抽取 1 枚靈魂並跳過。`);
     room.active=null;room.botPlan=null;
     if(room.effectQueue.length){room.advanceAfterEffects=p.id;resolvePendingEffects(room,p);}
     else resolveLines(room,p);
@@ -697,6 +697,12 @@ function fallbackBotPlan(room,bot){
   if(create)return{create,move:null,order:'create-first'};
   const move=chooseMove(board,bot.id,bot.hand,room.selectedChains);
   if(move)return{create:null,move,order:'move-first'};
+  return null;
+}
+function firstLegalBotMove(room){
+  for(let from=0;from<room.board.length;from++)if(room.board[from].length){
+    const to=adjacentCells(from)[0];if(Number.isInteger(to))return{from,to};
+  }
   return null;
 }
 function runBotStep(room,bot){
@@ -772,9 +778,10 @@ function runBotStep(room,bot){
     if(!room.active?.moved){
       let action=room.botPlan?.playerId===bot.id?room.botPlan.move:null;
       if(!action||!room.board[action.from]?.length||room.board[action.from].at(-1)?.animal!==action.animal||!adjacentCells(action.from).includes(action.to))action=chooseMove(aiViewBoard(room,bot),bot.id,bot.hand,room.selectedChains);
+      if(!action)action=firstLegalBotMove(room);
       room.botPlan=null;
       if(action)handle(room,bot,{type:'move',from:action.from,to:action.to});
-      else if(!room.active?.created)handle(room,bot,{type:'skip'});
+      else handle(room,bot,{type:'skip'});
     }
   }catch(error){
     console.error('AI turn failed:',error);
