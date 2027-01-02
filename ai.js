@@ -161,7 +161,7 @@ function revealRabbitOutcomesImpl(board,cell,depth=0,hand=[],owner='ai'){
   if(depth>=4)return[board];
   let exposed=board[cell]?.at(-1);if(!exposed)return[board];
   if(REVEAL_EFFECTS.has(exposed.animal)){
-    if(exposed.effectTriggeredThisTurn)return[board];
+    if(board.some(stack=>stack.some(piece=>piece.animal===exposed.animal&&piece.effectTriggeredThisTurn)))return[board];
     board=cloneBoard(board);board[cell].at(-1).effectTriggeredThisTurn=true;exposed=board[cell].at(-1);
   }
   const outcomes=[];
@@ -203,7 +203,7 @@ function afterMoveOutcomesImpl(board,pieceUid,target,hand,owner,depth=0){
   if(depth>=3)return[board];
   let found=locate(board,pieceUid);if(!found||found.cell!==target||board[target].at(-1)?.uid!==pieceUid)return[board];
   if(AFTER_MOVE_EFFECTS.has(found.piece.animal)){
-    if(found.piece.effectTriggeredThisTurn)return[board];
+    if(board.some(stack=>stack.some(piece=>piece.animal===found.piece.animal&&piece.effectTriggeredThisTurn)))return[board];
     board=cloneBoard(board);found=locate(board,pieceUid);found.piece.effectTriggeredThisTurn=true;
   }
   const animal=found.piece.animal,outcomes=[];

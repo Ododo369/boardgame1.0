@@ -46,7 +46,7 @@ function aiViewBoard(room,bot) {
   const known=bot?.knownPieces||new Map(),strength=bot?.aiStrength||2,rememberSteps=strength===1?3:strength===2?8:0;
   return room.board.map(stack=>stack.map((piece,index)=>{
     const isTop=index===stack.length-1,isSecond=strength===3&&index===stack.length-2,isOwn=piece.owner===bot?.id,lastSeen=known.get(piece.uid)?.step,remembered=strength<3&&Number.isFinite(lastSeen)&&room.aiBoardStep-lastSeen<=rememberSteps;
-    if(isTop||isSecond||isOwn||remembered)return {...piece,effectTriggeredThisTurn:room.effectTriggeredThisTurn?.has(piece.uid)||false};
+    if(isTop||isSecond||isOwn||remembered)return {...piece,effectTriggeredThisTurn:room.effectTriggeredThisTurn?.has(piece.animal)||false};
     return {uid:`unknown-${piece.uid}`,animal:'unknown',level:0,owner:'unknown',unknown:true};
   }));
 }
@@ -172,9 +172,9 @@ function resolvePendingEffects(room, actor) {
     }
     if(task.type==='reveal'){
       const exposed=room.board[task.cell].at(-1);
-      if(!exposed||exposed.uid!==task.pieceId||room.effectSeen.has(task.pieceId)||room.effectTriggeredThisTurn?.has(task.pieceId))continue;
+      if(!exposed||exposed.uid!==task.pieceId||room.effectSeen.has(task.pieceId)||room.effectTriggeredThisTurn?.has(exposed.animal))continue;
       room.effectSeen.add(task.pieceId);
-      (room.effectTriggeredThisTurn??=new Set()).add(task.pieceId);
+      (room.effectTriggeredThisTurn??=new Set()).add(exposed.animal);
       const revealedSpecies=animals.find(a=>a.id===exposed.animal);
       note(room,task.reason==='create'?`第${task.cell+1}格安排轉生的${revealedSpecies?.name||'動物'}觸發揭露效果。`:`第${task.cell+1}格的${revealedSpecies?.name||'棋子'}被揭露。`,'normal',{kind:'effect',cells:[task.cell],animal:exposed.animal});
       if(exposed.animal==='rabbit'){
@@ -211,7 +211,7 @@ function resolvePendingEffects(room, actor) {
     if(task.type==='reveal-group'){
       const candidates=task.candidates.filter(({cell,pieceId})=>{
         const top=room.board[cell].at(-1);
-        return top?.uid===pieceId&&!room.effectSeen.has(pieceId)&&!room.effectTriggeredThisTurn?.has(pieceId)&&animals.find(a=>a.id===top.animal)?.trigger==='揭露';
+        return top?.uid===pieceId&&!room.effectSeen.has(pieceId)&&!room.effectTriggeredThisTurn?.has(top.animal)&&animals.find(a=>a.id===top.animal)?.trigger==='揭露';
       });
       if(candidates.length>1){
         room.pendingEffect={type:'reveal-choice',playerId:actor.id,candidates,targets:candidates.map(c=>c.cell)};
@@ -229,8 +229,8 @@ function resolvePendingEffects(room, actor) {
         continue;
       }
       const triggeredThisTurn=(room.effectTriggeredThisTurn??=new Set());
-      if(triggeredThisTurn.has(task.pieceId))continue;
-      triggeredThisTurn.add(task.pieceId);
+      if(triggeredThisTurn.has(found.piece.animal))continue;
+      triggeredThisTurn.add(found.piece.animal);
       if(found&&found.piece.animal==='mole'&&found.cell===task.target){
         const [mole]=room.board[found.cell].splice(found.index,1);
         room.board[found.cell].unshift(mole);
