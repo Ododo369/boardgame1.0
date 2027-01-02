@@ -265,16 +265,18 @@ function resolvePendingEffects(room, actor) {
   }
   finishAction(room,actor);
 }
+function eliminateAtTurnEnd(room,p) {
+  if(p.ghost||p.hand.length<6)return false;
+  note(room,`${p.name}回合結束時手中有 ${p.hand.length} 枚靈魂（至少 6 枚），失去成為正職員工的資格並化為遊魂；手中靈魂放回靈魂庫。`);
+  room.eliminationEvent={id:room.nextEliminationEventId++,playerName:p.name,handCount:p.hand.length};
+  if(p.socket?.readyState===1)p.socket.send(JSON.stringify({type:'eliminated',event:room.eliminationEvent}));
+  room.bag.push(...p.hand);p.hand=[];p.ghost=true;p.ghostSoul=null;p.ghostActed=false;shuffle(room.bag);
+  return true;
+}
 function advanceTurn(room, p) {
   const currentIndex=room.players.findIndex(q=>q.id===p.id);
   if(p.ghost&&p.ghostActionInProgress)completeGhostAction(room,p);
-  const eliminated=!p.ghost&&p.hand.length>=6;
-  if(eliminated){
-    note(room,`${p.name}回合結束時手中有 ${p.hand.length} 枚靈魂（至少 6 枚），失去成為正職員工的資格並化為遊魂；手中靈魂放回靈魂庫。`);
-    room.eliminationEvent={id:room.nextEliminationEventId++,playerName:p.name,handCount:p.hand.length};
-    if(p.socket?.readyState===1)p.socket.send(JSON.stringify({type:'eliminated',event:room.eliminationEvent}));
-    room.bag.push(...p.hand);p.hand=[];p.ghost=true;p.ghostSoul=null;p.ghostActed=false;shuffle(room.bag);
-  }
+  eliminateAtTurnEnd(room,p);
   const activePlayers=room.players.filter(player=>!player.ghost);
   if(activePlayers.length===0){room.winner='無人留任';note(room,'所有實習生都已成為遊魂，無人通過考核。');return;}
   if(room.finalRound&&activePlayers.length>1){
@@ -318,8 +320,8 @@ function completeGhostAction(room, player) {
     player.ghostActionInProgress=false;
     player.ghostActed=true;
     player.ghostConnectionSuccess=false;
-    if(player.hand.length<5)draw(room,player,5-player.hand.length);
-    note(room,`${player.name}完成連線，恢復實習生身分，補充靈魂至手中 5 枚。`,'connection');
+    if(player.hand.length<4)draw(room,player,4-player.hand.length);
+    note(room,`${player.name}完成連線，恢復實習生身分，補充靈魂至手中 4 枚。`,'connection');
     return;
   }
   const returned=[...player.hand];player.hand=[];
@@ -437,8 +439,9 @@ function continueConnectionResolution(room,actor) {
   }
   const removedLines=resolution.removedLines;
   if(actor.ghost&&actor.ghostActionInProgress&&actor.ghostConnectionSuccess)completeGhostAction(room,actor);
+  const eliminated=eliminateAtTurnEnd(room,actor);
   if(removedLines)note(room,`本回合共移除 ${removedLines} 條連線（包含變色龍連線），依此數量結算連線抽取獎勵。`,'connection');
-  awardConnectionRewards(room,actor,removedLines);
+  if(!eliminated&&!actor.ghost)awardConnectionRewards(room,actor,removedLines);
   if(room.pendingEffect||room.effectQueue.length)return;
   completeConnectionResolution(room,actor);
 }
