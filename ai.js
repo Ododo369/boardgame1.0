@@ -212,7 +212,7 @@ function afterMoveOutcomesImpl(board,pieceUid,target,hand,owner,depth=0){
     return revealRabbitOutcomes(next,target,0,hand,owner);
   }
   if(animal==='krill'&&hand.includes('krill')){
-    for(let cell=0;cell<board.length;cell++)if(!board[cell].length){const next=cloneBoard(board);put(next,'krill',cell,owner,'krill-effect');outcomes.push(next);}
+    for(const cell of adjacent(target))if(!board[cell].length){const next=cloneBoard(board);put(next,'krill',cell,owner,'krill-effect');outcomes.push(next);}
     return outcomes.length?dedupeOutcomes(outcomes):[board];
   }
   if(animal==='eagle')return eagleFlightOutcomes(board,pieceUid,hand,owner);
@@ -332,7 +332,7 @@ function normalizeValues(values){
   if(max===min)return values.map(()=>0.5);
   return safe.map(value=>Math.max(0,Math.min(1,(value-min)/(max-min))));
 }
-function sharedWeights(riskMode){return riskMode?{line:0.35,defense:0.20,hand:0.45}:{line:0.55,defense:0.25,hand:0.20};}
+function sharedWeights(riskMode){return riskMode?{line:0.40,defense:0.20,hand:0.40}:{line:0.70,defense:0.25,hand:0.05};}
 function highPressureWithKrill(hand,candidates){
   return hand.includes('krill')&&(hand.length>=5||candidates.some(candidate=>(candidate.finalHand??0)>=6));
 }

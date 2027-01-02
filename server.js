@@ -14,7 +14,7 @@ const animals = [
   { id: 'rabbit', name: '兔子', chain: 1, level: 1, trigger: '揭露', effect: '自身移動一次' },
   { id: 'fox', name: '赤狐', chain: 1, level: 2, trigger: '揭露', effect: '抽 2 個靈魂，再選 2 個放回靈魂庫' },
   { id: 'eagle', name: '老鷹', chain: 1, level: 3, trigger: '移動後', effect: '將老鷹放到任意一隻動物上方' },
-  { id: 'krill', name: '磷蝦', chain: 2, level: 1, trigger: '移動', effect: '將手中的一隻磷蝦放到空格' },
+  { id: 'krill', name: '磷蝦', chain: 2, level: 1, trigger: '移動', effect: '將手中的一隻磷蝦放到相鄰空格' },
   { id: 'seal', name: '海豹', chain: 2, level: 2, trigger: '揭露', effect: '抽一個靈魂，再從手中選一個放到自身下方' },
   { id: 'orca', name: '虎鯨', chain: 2, level: 3, trigger: '揭露', effect: '將自身以外一隻動物拿到手中' },
   { id: 'grasshopper', name: '蚱蜢', chain: 3, level: 1, trigger: '移動後', effect: '將自身與手中一個靈魂交換；手中沒有靈魂時不觸發' },
@@ -238,7 +238,7 @@ function resolvePendingEffects(room, actor) {
         queueReveal(room,task.target,true);
       } else if(found&&found.piece.animal==='krill'&&found.cell===task.target){
         const player=room.players.find(q=>q.id===actor.id);
-        const targets=room.board.map((stack,i)=>stack.length===0?i:-1).filter(i=>i>=0);
+        const targets=adjacentCells(found.cell).filter(i=>room.board[i].length===0);
         if(player?.hand.includes('krill')&&targets.length){
           room.pendingEffect={type:'krill-place',playerId:actor.id,pieceId:found.piece.uid,targets};
           return;
@@ -540,7 +540,7 @@ function handle(room,p,msg){
       const piece={uid:room.nextPieceId++,animal:'krill',level:1,owner:p.id};
       room.board[msg.to].push(piece);room.pendingEffect=null;
       room.active??={created:false,moved:true};room.active.moved=true;
-      note(room,`${p.name}觸發磷蝦效果，安排一隻磷蝦在空格轉生。`,'normal',{kind:'effect',cells:[msg.to],animal:'krill'});
+      note(room,`${p.name}觸發磷蝦效果，安排一隻磷蝦在相鄰空格轉生。`,'normal',{kind:'effect',cells:[msg.to],animal:'krill'});
       resolvePendingEffects(room,p);broadcast(room);return;
     }
     if(pending.type==='reveal-choice'){
