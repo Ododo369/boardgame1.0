@@ -276,8 +276,22 @@ function advanceTurn(room, p) {
     room.bag.push(...p.hand);p.hand=[];p.ghost=true;p.ghostSoul=null;p.ghostActed=false;shuffle(room.bag);
   }
   const activePlayers=room.players.filter(player=>!player.ghost);
-  if(activePlayers.length===1&&room.players.filter(player=>player.ghost).every(player=>player.ghostActed)){room.winner=activePlayers[0].name;note(room,`${room.winner}通過考核，成為正職員工！`);return;}
   if(activePlayers.length===0){room.winner='無人留任';note(room,'所有實習生都已成為遊魂，無人通過考核。');return;}
+  if(room.finalRound&&activePlayers.length>1){
+    room.finalRound=null;
+    note(room,'遊魂恢復實習生身分，最後一輪取消，考核繼續。');
+  } else if(room.finalRound){
+    room.finalRound.remaining=room.finalRound.remaining.filter(id=>id!==p.id);
+    if(room.finalRound.remaining.length===0){
+      room.winner=activePlayers[0]?.name||'無人留任';
+      note(room,room.winner==='無人留任'?'最後一輪結束，無人留任。':`${room.winner}通過考核，成為正職員工！`);
+      return;
+    }
+  } else if(activePlayers.length===1){
+    const order=room.players.map((_,offset)=>room.players[(currentIndex+1+offset)%room.players.length].id);
+    room.finalRound={remaining:order,solePlayerId:activePlayers[0].id};
+    note(room,`場上只剩 ${activePlayers[0].name} 一位實習生，最後一輪開始；所有玩家各再行動一次。`);
+  }
   if(room.players.length){
     room.turn=(currentIndex+1)%room.players.length;
     room.effectTriggeredThisTurn=new Set();
@@ -796,7 +810,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
 const wss=new WebSocketServer({server});
 wss.on('connection',socket=>{let player=null,room=null;socket.on('message',raw=>{let m;try{m=JSON.parse(raw);}catch{return;}
   if(m.type==='createRoom'||m.type==='joinRoom'){const name=String(m.name||'實習生').trim().slice(0,16)||'實習生';let r;
-    if(m.type==='createRoom'){let c;do{c=code();}while(rooms.has(c));r={code:c,players:[],board:Array.from({length:9},()=>[]),bag:[],started:false,turn:0,active:null,hostId:null,log:[],winner:null,pendingEffect:null,effectQueue:[],effectSeen:new Set(),effectTriggeredThisTurn:new Set(),aiBoardStep:0,aiBoardSignature:null,lastVisibleTopIds:new Set(),nextPieceId:1,lineEvents:[],nextLineEventId:1,eliminationEvent:null,nextEliminationEventId:1,selectedChains:null,advanceAfterEffects:null,botScheduled:false,botThinking:false,botPlan:null};rooms.set(c,r);}
+    if(m.type==='createRoom'){let c;do{c=code();}while(rooms.has(c));r={code:c,players:[],board:Array.from({length:9},()=>[]),bag:[],started:false,turn:0,active:null,hostId:null,log:[],winner:null,finalRound:null,pendingEffect:null,effectQueue:[],effectSeen:new Set(),effectTriggeredThisTurn:new Set(),aiBoardStep:0,aiBoardSignature:null,lastVisibleTopIds:new Set(),nextPieceId:1,lineEvents:[],nextLineEventId:1,eliminationEvent:null,nextEliminationEventId:1,selectedChains:null,advanceAfterEffects:null,botScheduled:false,botThinking:false,botPlan:null};rooms.set(c,r);}
     else r=rooms.get(String(m.code||'').toUpperCase());
     if(!r){socket.send(JSON.stringify({type:'error',message:'找不到這個房間代碼。'}));return;}
     if(r.started||r.players.length>=4){socket.send(JSON.stringify({type:'error',message:'房間已開始或人數已滿。'}));return;}
